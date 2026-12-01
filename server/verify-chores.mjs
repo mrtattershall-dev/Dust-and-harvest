@@ -120,7 +120,7 @@ try {
     const line = seen.split("\n").find((l) => l.startsWith("Stores:")) ?? "";
     check("The observation says what the main chest holds without walking to it", /main chest holds .*stone_pickaxe x1/.test(line) && /you carry no food/.test(line), line || seen.slice(0, 300));
     const safety = seen.split("\n").find((l) => l.startsWith("Safety:")) ?? "";
-    check("The safety line says whether it is fit for night work", /Night work: NOT fit yet/.test(safety) && /no bed/.test(safety), safety);
+    check("The safety line says whether it is fit for night work", /Night work: NOT fit: you have no sword/.test(safety) && /no bed/.test(safety), safety);
   });
 
   await group("Generator", async () => {

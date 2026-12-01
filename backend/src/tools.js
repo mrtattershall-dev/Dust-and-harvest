@@ -147,7 +147,7 @@ export const TOOLS = [
   },
   {
     name: "wait_for_day",
-    description: "Wait until morning (up to 2 minutes per call; call again if it is still night). Stops early if you are being hurt. Use it inside the closed shelter when there is nothing useful to do indoors.",
+    description: "With a bed placed: sleeps in it and the night is over in seconds. Without a bed: stands and waits up to 2 minutes per call, which is almost always a waste; work instead, and use this only to heal in the shelter when health is low.",
     parameters: obj({}),
   },
   {

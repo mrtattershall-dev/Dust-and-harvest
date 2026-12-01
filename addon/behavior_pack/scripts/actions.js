@@ -1423,9 +1423,9 @@ function safetyLine(bot) {
   for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) for (let dy = -2; dy <= 3; dy++) if (short(typeAt(bot, add(c, dx, dy, dz))) === "torch") torches++;
   const bed = getIsland()?.bed;
   const hasBed = bed && short(typeAt(bot, bed)) === "bed";
-  // Fit to keep working outside after dark: armed, and either armored or on well-lit ground.
-  const fit = sword && (armor >= 2 || torches >= 2);
-  return `Safety: ${phase}; ${where}; ${monsters} monsters within 24 blocks; ${sword ? "you have a sword" : "you have NO sword"}; ${armor} armor pieces worn; ${torches} torches within 8 blocks; ${hasBed ? `bed at ${posStr(bed)} (wait_for_day or sleep_in_bed skips the night in seconds)` : "no bed"}. Night work: ${fit ? "FIT (armed and armored or lit: keep working, watch for monsters)" : "NOT fit yet (need a sword plus 2 armor pieces or 2 torches around you): work indoors or sleep"}.`;
+  // Fit to keep working outside after dark: armed. Armor and light make it safer, not possible.
+  const fit = sword;
+  return `Safety: ${phase}; ${where}; ${monsters} monsters within 24 blocks; ${sword ? "you have a sword" : "you have NO sword"}; ${armor} armor pieces worn; ${torches} torches within 8 blocks; ${hasBed ? `bed at ${posStr(bed)} (wait_for_day or sleep_in_bed skips the night in seconds)` : "no bed"}. Night work: ${fit ? `FIT (you are armed: keep working near home${armor < 2 && torches < 2 ? "; armor and torches would make it safer, get them soon" : ""})` : "NOT fit: you have no sword. Craft one now (stone_sword = 2 cobblestone + 1 stick, wooden_sword = 2 planks + 1 stick), then get on with work"}.`;
 }
 
 const ACTIONS = {
