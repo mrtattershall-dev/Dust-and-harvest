@@ -697,7 +697,21 @@ async function harvestGenerator(bot, args) {
   // Stand in the generator's mining spot if it has one.
   if (generator.stand) {
     const spot = generator.stand;
-    await walkTo(bot, (c) => c.x === spot.x && c.y === spot.y && c.z === spot.z, spot, `Cannot walk to the generator's standing spot at ${posStr(spot)}.`);
+    // The notch must be open to stand in. If something filled it (it has happened), dig it out again:
+    // it touches only the cobblestone cell and ground, never the water or lava.
+    const cleared = [];
+    for (const p of [spot, add(spot, 0, 1, 0)]) {
+      if (!solidAt(bot, p) || touchesLiquid(bot, p)) continue;
+      cleared.push(await mineOne(bot, p, true));
+    }
+    if (cleared.length) addNews(`The generator's standing spot at ${posStr(spot)} was blocked, so it was dug out first.`);
+    try {
+      await walkTo(bot, (c) => c.x === spot.x && c.y === spot.y && c.z === spot.z, spot, `Cannot walk to the generator's standing spot at ${posStr(spot)}.`);
+    } catch (e) {
+      if (!(e instanceof ActionError) || !bot.isValid || /Stopped by the player/.test(e.message)) throw e;
+      // Still not reachable: mine from wherever the cobblestone can be reached. Some drops may be lost.
+      addNews(`${e.message} Mining from beside it instead; some drops may fall where you cannot get them.`);
+    }
   }
   const start = countItem(bot, "cobblestone");
   let broken = 0;
