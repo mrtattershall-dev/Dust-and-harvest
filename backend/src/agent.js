@@ -4,9 +4,11 @@
 // bounded per task and per day.
 import fs from "node:fs";
 import path from "node:path";
-import { AUTONOMOUS_INSTRUCTION, systemPrompt, taskMessage } from "./prompt.js";
+import { Journal } from "./journal.js";
+import { autonomousInstruction, joinInstruction, lowBlocksInstruction, systemPrompt, taskMessage } from "./prompt.js";
 import { AnthropicProvider } from "./providers/anthropic.js";
 import { OpenAICompatibleProvider } from "./providers/openai.js";
+import { readManual } from "./manual.js";
 import { TOOLS } from "./tools.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -19,6 +21,7 @@ const HELP = [
   "!stop - stop what I'm doing right now",
   "!come - walk to you",
   "!auto on / !auto off - let me keep playing on my own",
+  "!away on / !away off - keep playing while nobody is in the world",
   "!yes / !no - answer when I ask for permission",
 ];
 
@@ -32,19 +35,27 @@ export class Agent {
    * @param {string} deps.dataDir
    * @param {(account: object) => object} [deps.makeProvider] test hook
    */
-  constructor({ link, config, budget, log, dataDir, makeProvider }) {
+  constructor({ link, config, budget, log, dataDir, makeProvider, playAlone = false }) {
+    this.playAlone = playAlone; // test hook: play on its own even with no human online
+    this.greetWithModel = makeProvider === undefined; // scripted test providers get the fixed greeting
     this.link = link;
     this.config = config;
     this.budget = budget;
     this.log = log;
     this.makeProvider = makeProvider ?? defaultProvider;
     this.memoryFile = path.join(dataDir, "memory.json");
-    this.memory = { notes: "", recent: [] };
+    this.memory = emptyMemory();
+    this.journal = new Journal(dataDir);
     try {
       this.memory = { ...this.memory, ...JSON.parse(fs.readFileSync(this.memoryFile, "utf8")) };
     } catch {
       // nothing remembered yet
     }
+    // Memory files written by older versions lack the newer lists.
+    for (const [key, value] of Object.entries(emptyMemory())) if (typeof this.memory[key] !== typeof value || Array.isArray(this.memory[key]) !== Array.isArray(value)) this.memory[key] = value;
+    this.defending = false;
+    this.shelteredForNight = false;
+    this.idleStreak = 0; // own-play tasks in a row that changed nothing
     this.tasks = [];
     this.current = null; // { instruction, sender, inbox: [], stop: false }
     this.approval = null; // { question, resolve }
@@ -59,6 +70,7 @@ export class Agent {
   onChat(sender, raw) {
     const message = String(raw).trim();
     if (!message) return;
+    this.idleStreak = 0;
     if (this.approval && (YES.test(message) || NO.test(message))) {
       this.answerApproval(YES.test(message), sender);
       return;
@@ -115,6 +127,9 @@ export class Agent {
       } else if (command === "auto on" || command === "auto off") {
         this.config.save({ autonomous: command === "auto on" });
         await this.say(command === "auto on" ? "OK, I'll keep playing on my own when idle. !auto off to stop." : "OK, I'll wait for instructions.");
+      } else if (command === "away on" || command === "away off") {
+        this.config.save(command === "away on" ? { playAlone: true, autonomous: true } : { playAlone: false });
+        await this.say(command === "away on" ? "OK, I'll keep playing while you're gone, until today's spending limit. !away off to stop." : "OK, I'll only play while someone is here.");
       } else if (command === "yes" || command === "no") {
         await this.say("I'm not waiting for an answer right now.");
       } else {
@@ -131,13 +146,96 @@ export class Agent {
       this.onChat(event.sender, event.message);
     } else if (event.type === "join") {
       this.log("info", `${event.player} joined.`);
-      this.say(`Hi ${event.player}! I'm ready. Tell me what to do, or type !help.`).catch(() => {});
+      this.idleStreak = 0;
+      this.#greet(event.player);
     } else if (event.type === "leave") {
       this.log("info", `${event.player} left.`);
+      if (event.player && event.player !== this.config.get("botName")) {
+        this.memory.players[event.player] = { lastSeen: new Date().toISOString() };
+        this.#saveMemory();
+      }
+    } else if (event.type === "threat") {
+      this.#onThreat(event);
+    } else if (event.type === "low") {
+      this.#onLowBlocks(event);
+    } else if (event.type === "hurt") {
+      this.log("info", `${event.player} is badly hurt (health ${event.health}/20).`);
+      if (this.current) this.current.inbox.push(`Heads-up from the game: ${event.player} is badly hurt (health ${event.health}/20) at (${event.at.x},${event.at.y},${event.at.z}).`);
+    } else if (event.type === "death") {
+      const who = event.player || "I";
+      const how = (event.by ? `killed by a ${event.by}` : `cause: ${event.cause}`) + (event.where ?? "");
+      this.log("info", `${who} died (${how}).`);
+      this.journal.add(`${who} died (${how}).`, "game");
+      if (this.current && event.player) this.current.inbox.push(`Heads-up from the game: ${event.player} just died (${how}).`);
     } else if (event.type === "ready") {
       this.log("info", "The AI player is in the world.");
       this.link.rpc("config", { name: this.config.get("botName") }, 15000).catch(() => {});
     }
+  }
+
+  // ---------- things the game reports by itself ----------
+
+  /** Welcome a player back in the AI's own voice, or with a fixed line when no model can be used. */
+  #greet(player) {
+    const account = this.config.activeAccount();
+    const last = this.memory.players[player]?.lastSeen;
+    if (this.budget.blocked() || (account.needsKey && !account.apiKey) || this.greetWithModel === false) {
+      this.say(`Hi ${player}! I'm ready. Tell me what to do, or type !help.`).catch(() => {});
+      return;
+    }
+    if (this.current) {
+      this.current.inbox.push(`${player} just joined the world${last ? ` (last here ${ago(last)})` : " for the first time"}. Greet them with say in a sentence or two, in your own voice.`);
+      return;
+    }
+    this.tasks.unshift({ instruction: joinInstruction({ player, lastSeen: last ? ago(last) : "" }), sender: "", label: `Greeting ${player}` });
+    this.#pump();
+  }
+
+  /** A monster is close to a player or to the AI. Plain code reacts first; the model hears about it. */
+  #onThreat(event) {
+    const whom = event.near || "me";
+    const where = `(${event.at.x},${event.at.y},${event.at.z})`;
+    this.log("info", `Monster: ${event.mob} ${event.distance} blocks from ${whom} at ${where}.`);
+    if (this.current) {
+      // Interrupt the running action so the model can deal with it on its next step.
+      this.current.inbox.push(`DANGER reported by the game: a ${event.mob} (id ${event.id}) is ${event.distance} blocks from ${whom} at ${where}. Deal with it now (attack it, or keep away if it is a creeper), then carry on.`);
+      this.link.rpc("stop", {}, 5000).catch(() => {});
+      return;
+    }
+    if (this.defending || event.mob === "creeper") return; // creepers: the warning in chat is the safe reaction
+    this.defending = true;
+    this.link
+      .rpc("attack", { id: event.id, hits: 12 }, 60000)
+      .then((reply) => {
+        const line = String(reply.text ?? "").split("\n")[0];
+        this.log(reply.ok ? "result" : "fail", line);
+        const mob = event.mob.replace(/_/g, " ");
+        if (reply.ok && /^Killed/.test(line)) {
+          this.journal.add(`I fought off a ${mob} near ${whom === "me" ? "myself" : whom}.`, "game");
+          return this.say(`Got the ${mob}.`);
+        }
+        if (reply.ok && /out of reach/.test(line)) {
+          this.journal.add(`I knocked a ${mob} off the island near ${whom === "me" ? "myself" : whom}.`, "game");
+          return this.say(`Knocked the ${mob} off the edge.`);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.defending = false;
+      });
+  }
+
+  /** The human is building and running out of blocks. */
+  #onLowBlocks(event) {
+    this.log("info", `${event.player} is down to ${event.count} ${event.item}.`);
+    const text = lowBlocksInstruction(event);
+    if (this.current) {
+      if (!this.current.sender) this.current.inbox.push(text); // only interrupt its own play, not a job the human gave it
+      return;
+    }
+    if (!this.config.get("autonomous") || this.budget.blocked()) return;
+    this.tasks.push({ instruction: text, sender: "", label: `Helping ${event.player}` });
+    this.#pump();
   }
 
   // ---------- output ----------
@@ -160,15 +258,36 @@ export class Agent {
   // ---------- tasks ----------
 
   #idleTick() {
-    if (this.working || this.tasks.length > 0 || !this.config.get("autonomous")) return;
-    if (!this.link.connected || Date.now() - this.lastAuto < 20000 || this.budget.blocked()) return;
+    // After tasks that changed nothing in the world (blocked, waiting on the human), slow down instead of
+    // paying to find out again every 20 seconds: 20s, 40s, ... up to 15 minutes.
+    const gap = Math.min(900000, 20000 * 2 ** Math.min(this.idleStreak, 6));
+    if (this.working || this.tasks.length > 0 || !this.link.connected || Date.now() - this.lastAuto < gap) return;
     this.lastAuto = Date.now();
-    // Never spend while nobody is playing.
     this.link
       .rpc("ping", {}, 5000)
-      .then((reply) => {
-        if (!reply.players?.length || this.working || this.tasks.length > 0) return;
-        this.tasks.push({ instruction: AUTONOMOUS_INSTRUCTION, sender: "" });
+      .then(async (reply) => {
+        if (this.working || this.tasks.length > 0) return;
+        const humans = reply.players?.length ?? 0;
+        const alone = humans === 0;
+        const mayPlay = this.config.get("autonomous") && !this.budget.blocked() && (!alone || this.playAlone || this.config.get("playAlone"));
+        if (!mayPlay) {
+          // Not going to act on its own. With a human online it would otherwise stand in the open all
+          // night, so plain code puts it in its shelter at dusk and lets it out in the morning.
+          // (With nobody online the game takes its player out of the world instead.)
+          if (alone || !reply.island?.shelter) return;
+          if (reply.night && !this.shelteredForNight) {
+            this.shelteredForNight = true;
+            const r = await this.link.rpc("take_shelter", {}, 120000);
+            this.log(r.ok ? "result" : "fail", String(r.text ?? "").split("\n")[0]);
+          } else if (!reply.night && this.shelteredForNight) {
+            this.shelteredForNight = false;
+            const r = await this.link.rpc("leave_shelter", {}, 60000);
+            this.log(r.ok ? "result" : "fail", String(r.text ?? "").split("\n")[0]);
+          }
+          return;
+        }
+        this.shelteredForNight = false;
+        this.tasks.push({ instruction: autonomousInstruction({ alone, night: Boolean(reply.night), shelter: Boolean(reply.island?.shelter) }), sender: "" });
         this.#pump();
       })
       .catch(() => {});
@@ -179,7 +298,7 @@ export class Agent {
     this.working = true;
     while (this.tasks.length > 0) {
       const task = this.tasks.shift();
-      this.current = { ...task, inbox: [], stop: false };
+      this.current = { ...task, inbox: [], stop: false, changed: 0 };
       let outcome;
       try {
         outcome = await this.#runTask(this.current);
@@ -188,9 +307,11 @@ export class Agent {
         this.log("error", outcome);
         await this.say(error.playerMessage ?? `I had to stop: ${error.message}`);
       }
-      this.memory.recent.push({ instruction: task.sender ? task.instruction : "(playing on my own)", outcome: String(outcome).slice(0, 300) });
+      this.memory.recent.push({ instruction: task.sender ? task.instruction : `(${task.label ?? "playing on my own"})`, outcome: String(outcome).slice(0, 300) });
       this.memory.recent = this.memory.recent.slice(-6);
       this.#saveMemory();
+      if (task.sender) this.idleStreak = 0;
+      else this.idleStreak = this.current.changed > 0 ? 0 : this.idleStreak + 1;
       this.current = null;
     }
     this.working = false;
@@ -206,7 +327,7 @@ export class Agent {
   }
 
   async #runTask(task) {
-    this.log("task", task.sender ? `${task.sender}: ${task.instruction}` : "Playing on my own");
+    this.log("task", task.sender ? `${task.sender}: ${task.instruction}` : task.label ?? "Playing on my own");
     const blocked = this.budget.blocked();
     if (blocked) throw Object.assign(new Error(blocked), { playerMessage: `I can't think right now: ${blocked}. Raise the limit on my web page, or try tomorrow. (!status and !stop still work.)` });
 
@@ -221,7 +342,7 @@ export class Agent {
 
     const system = systemPrompt({ botName: this.config.get("botName") });
     const observation = (await this.link.rpc("observe", {}, 20000)).text;
-    let input = { text: taskMessage({ instruction: task.instruction, sender: task.sender, notes: this.memory.notes, recent: this.memory.recent, observation }) };
+    let input = { text: taskMessage({ instruction: task.instruction, sender: task.sender, notes: this.memory.notes, recent: this.memory.recent, lessons: this.memory.lessons, failures: this.memory.failures, projects: this.memory.projects, self: this.memory.self, journal: this.journal.latest(8), observation }) };
     const maxSteps = Math.max(3, this.config.get("maxStepsPerTask"));
 
     for (let step = 1; step <= maxSteps; step++) {
@@ -282,6 +403,38 @@ export class Agent {
       this.#saveMemory();
       return { id: call.id, content: "Notes saved." };
     }
+    if (call.name === "read_manual") {
+      const page = readManual(args.topic);
+      return { id: call.id, content: page.text, isError: !page.ok };
+    }
+    if (call.name === "journal") {
+      const added = this.journal.add(args.entry);
+      if (added) this.log("info", `Journal: ${String(args.entry).slice(0, 200)}`);
+      return { id: call.id, content: added ? `Written in the journal (${this.journal.entries.length} entries).` : "Nothing written (empty, or the same as the last entry).", isError: !added };
+    }
+    if (call.name === "recall") {
+      const found = this.journal.search(args.query);
+      return { id: call.id, content: found.length ? found.join("\n") : "Nothing in the journal matches that." };
+    }
+    if (call.name === "remember_about_myself") {
+      const fact = String(args.fact ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+      if (!fact) return { id: call.id, content: "remember_about_myself needs a fact.", isError: true };
+      if (!this.memory.self.includes(fact)) this.memory.self.push(fact);
+      this.memory.self = this.memory.self.slice(-15);
+      this.#saveMemory();
+      this.log("info", `About itself: ${fact}`);
+      return { id: call.id, content: "Remembered." };
+    }
+    if (call.name === "project") return { id: call.id, ...this.#project(args) };
+    if (call.name === "add_lesson") {
+      const lesson = String(args.lesson ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
+      if (!lesson) return { id: call.id, content: "add_lesson needs a lesson.", isError: true };
+      if (!this.memory.lessons.includes(lesson)) this.memory.lessons.push(lesson);
+      this.memory.lessons = this.memory.lessons.slice(-20);
+      this.#saveMemory();
+      this.log("info", `Lesson recorded: ${lesson}`);
+      return { id: call.id, content: `Lesson saved (${this.memory.lessons.length} of at most 20; the oldest are dropped).` };
+    }
     if (call.name === "say") {
       await this.say(String(args.message ?? ""));
       return { id: call.id, content: "Said in chat." };
@@ -297,11 +450,51 @@ export class Agent {
       }
       const text = String(reply.text ?? "");
       this.log(reply.ok ? "result" : "fail", text.length > 500 ? text.slice(0, 500) + "…" : text);
+      if (!reply.ok) this.#noteFailure(call.name, args, text);
+      else if (this.current && !READ_ONLY.has(call.name)) this.current.changed++;
       return { id: call.id, content: text || (reply.ok ? "Done." : "Failed."), isError: !reply.ok };
     } catch (error) {
       this.log("fail", error.message);
       return { id: call.id, content: `The game did not respond: ${error.message}`, isError: true };
     }
+  }
+
+  #project(args) {
+    const name = String(args.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!name) return { content: "A project needs a name.", isError: true };
+    const stages = Array.isArray(args.stages) ? args.stages.slice(0, 10).map((s) => ({ goal: String(s?.goal ?? "").slice(0, 160), progress: String(s?.progress ?? "not started").slice(0, 60) })).filter((s) => s.goal) : undefined;
+    const existing = this.memory.projects.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (args.action === "start") {
+      if (existing) return { content: `"${name}" already exists. Use action "update".`, isError: true };
+      if (this.memory.projects.length >= 4) return { content: "You already have 4 open projects. Finish or drop one first.", isError: true };
+      if (!stages?.length) return { content: "Give the project at least one stage.", isError: true };
+      this.memory.projects.push({ name, why: String(args.why ?? "").slice(0, 240), stages, started: new Date().toLocaleDateString("en-CA") });
+      this.journal.add(`I started a project: ${name}.${args.why ? " " + String(args.why).slice(0, 160) : ""}`);
+      this.log("info", `Project started: ${name}`);
+    } else if (!existing) {
+      return { content: `No open project named "${name}". Open projects: ${this.memory.projects.map((p) => p.name).join(", ") || "none"}.`, isError: true };
+    } else if (args.action === "update") {
+      if (stages?.length) existing.stages = stages;
+      if (typeof args.why === "string" && args.why) existing.why = args.why.slice(0, 240);
+    } else if (args.action === "finish" || args.action === "drop") {
+      this.memory.projects = this.memory.projects.filter((p) => p !== existing);
+      this.journal.add(args.action === "finish" ? `I finished the project ${name}.` : `I dropped the project ${name}.`);
+      this.log("info", `Project ${args.action === "finish" ? "finished" : "dropped"}: ${name}`);
+    } else {
+      return { content: 'action must be "start", "update", "finish" or "drop".', isError: true };
+    }
+    this.#saveMemory();
+    return { content: `Saved. Open projects: ${this.memory.projects.map((p) => p.name).join(", ") || "none"}.` };
+  }
+
+  /** Remember what recently went wrong, so the next task does not walk into the same wall. */
+  #noteFailure(name, args, text) {
+    const what = `${name} ${JSON.stringify(args).slice(0, 100)}`;
+    const entry = { what, why: String(text).split("\n")[0].slice(0, 200) };
+    this.memory.failures = this.memory.failures.filter((f) => f.what !== what);
+    this.memory.failures.push(entry);
+    this.memory.failures = this.memory.failures.slice(-8);
+    this.#saveMemory();
   }
 
   /** Ask the human to allow a risky action. Resolves true, false, or null (no answer). */
@@ -331,13 +524,32 @@ export class Agent {
       approval: this.approval?.question ?? "",
       notes: this.memory.notes,
       recent: this.memory.recent,
+      lessons: this.memory.lessons,
+      projects: this.memory.projects,
+      self: this.memory.self,
+      journal: this.journal.latest(12),
     };
   }
 
   clearMemory() {
-    this.memory = { notes: "", recent: [] };
+    this.memory = emptyMemory();
+    this.journal.clear();
     this.#saveMemory();
   }
+}
+
+/** Actions that only look; a task made of these alone changed nothing. */
+const READ_ONLY = new Set(["observe", "look_in_chest", "wait", "wait_for_day", "move_to", "come_to_player"]);
+
+const emptyMemory = () => ({ notes: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {} });
+
+/** "3 days ago" from an ISO time. */
+function ago(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (minutes < 2) return "a moment ago";
+  if (minutes < 90) return `${minutes} minutes ago`;
+  if (minutes < 36 * 60) return `${Math.round(minutes / 60)} hours ago`;
+  return `${Math.round(minutes / 1440)} days ago`;
 }
 
 function defaultProvider(account) {

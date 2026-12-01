@@ -7,11 +7,12 @@ import {
   blockForItem, isLavaId, isLiquidId, isReplaceableId, isSource, isStandableId, isUnbreakable, isWaterId, miningPlan, plantRuleError,
 } from "./blocks.js";
 import {
-  approach, botCell, container, countItem, countWhere, diffText, eyePos, getBot, getBotName, getIsland, giveItem, holdItem,
-  holdSlot, inventoryText, inventoryTotals, isBot, listInventory, REACH, removeWhere, saveInventory, setBotName, takeNews, walkTo,
+  addNews, approach, botCell, container, countItem, countWhere, diffText, eyePos, getBot, getBotName, getIsland, giveItem, holdItem,
+  holdSlot, inventoryText, inventoryTotals, isBot, listInventory, REACH, removeWhere, saveInventory, setBotName, setBusy, takeNews, walkTo,
 } from "./bot.js";
 import { describeIngredients, fuelValue, getRecipe, matchesIngredient, recipeNames, smeltResult } from "./recipes.js";
 import { add, center, dist, fail, posStr, setProp, short, sleep, toPos, ActionError } from "./util.js";
+import { describePlayer } from "./watch.js";
 
 /** Thrown when an action is risky enough that the human must approve it first. */
 export class ApprovalNeeded extends Error {}
@@ -93,9 +94,71 @@ function checkMineRisk(bot, pos, typeId, approved) {
   if (liquid && !samePos(island?.generator?.cobble, pos)) {
     throw new ApprovalNeeded(`mine the ${s} at ${posStr(pos)}, which is touching ${liquid}. Breaking it could let the ${liquid} escape or ruin the cobblestone generator`);
   }
+  if (s.endsWith("_sapling")) {
+    throw new ApprovalNeeded(`dig up the planted ${s} at ${posStr(pos)}. Planted saplings are our future wood`);
+  }
   if (/_log$/.test(s) && !saplingsAvailable(bot)) {
     throw new ApprovalNeeded(`cut the ${s} at ${posStr(pos)} while we have no sapling to replant. If the leaves drop no sapling, we lose wood forever`);
   }
+}
+
+// ---------- trees: the one resource that cannot be allowed to run out ----------
+
+/** Count log blocks and planted saplings around the home island, and saplings carried. */
+function treeStatus(bot) {
+  const home = getIsland()?.origin ?? botCell(bot);
+  let logs = 0;
+  let planted = 0;
+  for (let x = home.x - 14; x <= home.x + 20; x++) {
+    for (let z = home.z - 14; z <= home.z + 20; z++) {
+      for (let y = home.y - 1; y <= home.y + 12; y++) {
+        const s = short(typeAt(bot, { x, y, z }));
+        if (s === "air") continue;
+        if (/_log$/.test(s)) logs++;
+        else if (s.endsWith("_sapling")) planted++;
+      }
+    }
+  }
+  const carried = countWhere(bot, (id) => short(id).endsWith("_sapling"));
+  return { logs, planted, carried };
+}
+
+function treeLine(bot) {
+  const t = treeStatus(bot);
+  let line = `Trees on the home island: ${t.logs} log blocks standing, ${t.planted} saplings planted; you carry ${t.carried} saplings.`;
+  if (t.carried > 0 && t.planted < 3) line += " PLANT THE SAPLINGS YOU CARRY NOW (dirt or grass, open sky, 2 blocks apart): a sapling in your pocket is lost if you die.";
+  if (t.logs === 0 && t.planted === 0 && t.carried === 0) line += " WARNING: NO TREE AND NO SAPLING. Without wood nothing else can progress. Look in the chests for a sapling; if there is none anywhere, use emergency_sapling.";
+  else if (t.planted + t.carried === 0) line += " WARNING: no sapling in reserve. Break this tree's leaves from the island side to get saplings BEFORE cutting its logs.";
+  return line;
+}
+
+/** Last resort when the island has no tree and no sapling left anywhere. The human must agree. */
+async function emergencySapling(bot, args) {
+  const t = treeStatus(bot);
+  if (t.logs > 0) fail(`Not an emergency: ${t.logs} log blocks are still standing. Break the leaves around them for saplings.`);
+  if (t.planted > 0) fail(`Not an emergency: ${t.planted} saplings are planted. Wait for them to grow (bone_meal speeds it up).`);
+  if (t.carried > 0) fail("Not an emergency: you are carrying a sapling. Plant it.");
+  const island = getIsland();
+  for (const pos of [island?.chest].filter(Boolean)) {
+    const inv = blockAt(bot, pos).getComponent("minecraft:inventory")?.container;
+    for (let i = 0; inv && i < inv.size; i++) {
+      const item = inv.getItem(i);
+      if (item && (short(item.typeId).endsWith("_sapling") || /_log$/.test(short(item.typeId)))) fail(`Not an emergency: the main chest holds ${short(item.typeId)}.`);
+    }
+  }
+  let dropped;
+  try {
+    dropped = bot.dimension.getEntities({ type: "minecraft:item", location: bot.location, maxDistance: 32 }).find((e) => short(e.getComponent("minecraft:item")?.itemStack?.typeId ?? "").endsWith("_sapling"));
+  } catch {
+    dropped = undefined;
+  }
+  if (dropped) fail(`Not an emergency: a sapling is lying at ${posStr(toPos(dropped.location))}. Pick it up.`);
+  // With a human online it is their call. With nobody online there is nobody to ask, and waiting would leave the island stuck.
+  const humans = world.getAllPlayers().filter((p) => !isBot(p)).length;
+  if (humans > 0 && args.approved !== true) throw new ApprovalNeeded("take 2 emergency oak saplings. We have no tree and no sapling left anywhere, so wood can never be made again without them");
+  giveItem(bot, "oak_sapling", 2);
+  if (humans === 0) addNews("EMERGENCY SAPLINGS TAKEN with nobody online to ask. Write this in the journal and tell the human when they next join.");
+  return "You were given 2 oak saplings. Plant BOTH now on dirt or grass with open sky, 2 blocks apart, away from water and edges. Do not carry them around.";
 }
 
 // ---------- observe ----------
@@ -182,8 +245,10 @@ function observe(bot, args) {
   const lines = [statusLine(bot)];
   const marks = landmarksText();
   if (marks) lines.push(marks);
+  lines.push(treeLine(bot));
+  lines.push(safetyLine(bot));
   const time = world.getTimeOfDay();
-  lines.push(`Time: ${time < 12000 ? "day" : "night"} (${time}). Standing on: ${short(typeAt(bot, add(c, 0, -1, 0)))}.`);
+  lines.push(`Standing on: ${short(typeAt(bot, add(c, 0, -1, 0)))}. Game time ${time} (0 sunrise, 12000 sunset).`);
   lines.push(`Blocks within ${radius} (x east, y up, z south). Everything not listed is air/void:`);
   if (total === 0) lines.push("  (none - nothing but void nearby!)");
   for (const [name, list] of byType) lines.push(`  ${name} [${list.length}]: ${compressPositions(list)}`);
@@ -198,7 +263,8 @@ function observe(bot, args) {
         const stack = e.getComponent("minecraft:item")?.itemStack;
         entities.push(`dropped item ${stack ? short(stack.typeId) + " x" + stack.amount : "?"} at ${where}`);
       } else if (e.typeId === "minecraft:player") {
-        entities.push(`player ${/** @type {any} */ (e).name ?? "?"} at ${where}`);
+        const about = describePlayer(/** @type {any} */ (e));
+        entities.push(`player ${/** @type {any} */ (e).name ?? "?"} at ${where}${about ? ` (${about})` : ""}`);
       } else {
         entities.push(`${short(e.typeId)} id=${e.id} at ${where}`);
       }
@@ -228,6 +294,65 @@ async function comeToPlayer(bot, args) {
   const steps = await walkTo(bot, (cell) => dist(cell, near) <= 2.5, near, `No walkable path to ${target.name} at ${posStr(near)}.`);
   bot.lookAtEntity(target);
   return `Walked ${steps} blocks to ${target.name}.`;
+}
+
+/** Walk to a human player and hand items over (dropped at their feet, where they pick them up). */
+async function giveToPlayer(bot, args) {
+  if (typeof args.item !== "string") fail("give_to_player needs an item name.");
+  const item = short(args.item);
+  const have = countItem(bot, item);
+  if (have < 1) fail(`You have no ${item}.`);
+  const players = world.getAllPlayers().filter((p) => !isBot(p));
+  const target = args.name ? players.find((p) => p.name.toLowerCase() === String(args.name).toLowerCase()) : players[0];
+  if (!target) fail("No human player is online.");
+  const l = target.location;
+  const near = { x: Math.floor(l.x), y: Math.floor(l.y), z: Math.floor(l.z) };
+  await walkTo(bot, (cell) => dist(cell, near) <= 2.5, near, `No walkable path to ${target.name} at ${posStr(near)}. Put the items in the chest and tell them instead.`);
+  bot.lookAtEntity(target);
+  const count = Math.min(have, Math.max(1, Number(args.count) || have));
+  let left = count;
+  while (left > 0) {
+    const stack = new ItemStack("minecraft:" + item, 1);
+    const n = Math.min(left, stack.maxAmount);
+    stack.amount = n;
+    removeWhere(bot, (id) => short(id) === item, n);
+    bot.dimension.spawnItem(stack, target.location);
+    left -= n;
+  }
+  await sleep(10);
+  return `Handed ${item} x${count} to ${target.name} (dropped at their feet). You have ${countItem(bot, item)} left.`;
+}
+
+// Saplings are the one drop the island cannot afford to lose to bad luck or to
+// the void. Two helps, both only for saplings: any sapling that drops near a
+// leaf the AI broke is put straight into its inventory, and while there is no
+// sapling in reserve at all, every eighth leaf it breaks is guaranteed one.
+let leavesSinceSapling = 0;
+async function saplingLuck(bot, pos, leafId) {
+  let got = 0;
+  try {
+    for (const e of bot.dimension.getEntities({ type: "minecraft:item", location: center(pos), maxDistance: 8 })) {
+      const stack = e.getComponent("minecraft:item")?.itemStack;
+      if (!stack || !short(stack.typeId).endsWith("_sapling")) continue;
+      giveItem(bot, short(stack.typeId), stack.amount);
+      got += stack.amount;
+      e.remove();
+    }
+  } catch {
+    // best effort
+  }
+  if (got > 0) {
+    leavesSinceSapling = 0;
+    return;
+  }
+  leavesSinceSapling++;
+  if (leavesSinceSapling < 8) return;
+  const t = treeStatus(bot);
+  if (t.planted + t.carried > 0) return;
+  const wood = leafId.replace(/_leaves$/, "");
+  const sapling = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "cherry"].includes(wood) ? `${wood}_sapling` : "oak_sapling";
+  giveItem(bot, sapling, 1);
+  leavesSinceSapling = 0;
 }
 
 // ---------- mine ----------
@@ -307,9 +432,12 @@ async function mineOne(bot, pos, approved, stay = false) {
   }
   if (stay) await sleep(14); // drops within reach are picked up where we stand
   else await collectDrops(bot, pos);
-  const { gained } = diffText(before, inventoryTotals(bot));
+  let { gained } = diffText(before, inventoryTotals(bot));
   const now = short(typeAt(bot, pos));
-  const note = gained.length ? `picked up ${gained.join(", ")}` : plan.drops ? "the drop was NOT picked up (it fell away or is out of reach)" : `nothing dropped (${plan.note})`;
+  const leaves = short(typeBefore).endsWith("leaves");
+  if (leaves) await saplingLuck(bot, pos, short(typeBefore));
+  ({ gained } = diffText(before, inventoryTotals(bot)));
+  const note = gained.length ? `picked up ${gained.join(", ")}` : leaves ? "no drop picked up (most leaves drop nothing)" : plan.drops ? "the drop was NOT picked up (it fell away or is out of reach)" : `nothing dropped (${plan.note})`;
   return `${posStr(pos)}: broke ${short(typeBefore)}; ${note}${now !== "air" ? `; that spot is now ${now}` : ""}`;
 }
 
@@ -357,7 +485,24 @@ async function placeOne(bot, item, pos, approved) {
   await sleep(2);
   bot.useItemInSlotOnBlock(slot, support.pos, support.face, { x: 0.5, y: 0.5, z: 0.5 });
   await sleep(4);
-  const after = typeAt(bot, pos);
+  let after = typeAt(bot, pos);
+  // Placing right after another placement is sometimes ignored by the game; one calm retry fixes it.
+  for (let retry = 0; retry < 2 && after === before && countItem(bot, item) > 0; retry++) {
+    // A block cannot be placed where the player's own body overlaps the space: stand squarely in your own cell.
+    try {
+      const own = botCell(bot);
+      bot.moveToLocation({ x: own.x + 0.5, y: own.y, z: own.z + 0.5 }, { faceTarget: false });
+    } catch {
+      // not critical
+    }
+    await sleep(8);
+    bot.stopMoving();
+    bot.lookAtBlock(support.pos);
+    await sleep(2);
+    bot.useItemInSlotOnBlock(holdItem(bot, item), support.pos, support.face, { x: 0.5, y: 0.5, z: 0.5 });
+    await sleep(6);
+    after = typeAt(bot, pos);
+  }
   if (after === before) fail(`Placing ${item} at ${posStr(pos)} did not work (the spot is still ${short(before)}).`);
   return `${posStr(pos)}: placed, the block there is now ${describeBlock(blockAt(bot, pos))}`;
 }
@@ -688,7 +833,7 @@ async function smelt(bot, args) {
 
   // Choose fuel: what was asked for, otherwise the best burnable thing that is not the input.
   const fuels = listInventory(bot)
-    .filter((e) => fuelValue(e.id) > 0 && short(e.id) !== item && short(e.id) !== "lava_bucket" && (!args.fuel || short(e.id) === short(String(args.fuel))))
+    .filter((e) => fuelValue(e.id) > 0 && short(e.id) !== item && short(e.id) !== "lava_bucket" && !short(e.id).endsWith("_sapling") && (!args.fuel || short(e.id) === short(String(args.fuel))))
     .sort((a, b) => fuelValue(b.id) - fuelValue(a.id));
   const fuel = fuels.find((f) => f.amount * fuelValue(f.id) >= count);
   if (!fuel) fail(`Not enough fuel for ${count} ${item}. One kind of fuel must cover it: coal or charcoal smelts 8 each, logs or planks 1.5, sticks or saplings 0.5.`);
@@ -741,7 +886,18 @@ async function attack(bot, args) {
   for (let i = 0; i < hits && target.isValid; i++) {
     const t = target.location;
     const cell = { x: Math.floor(t.x), y: Math.floor(t.y), z: Math.floor(t.z) };
-    if (dist(eyePos(botCell(bot)), t) > 3) await walkTo(bot, (c) => dist(eyePos(c), t) <= 2.8, cell, `Cannot get close enough to the ${name}.`);
+    if (dist(eyePos(botCell(bot)), t) > 3) {
+      try {
+        await walkTo(bot, (c) => dist(eyePos(c), t) <= 2.8, cell, `Cannot get close enough to the ${name}.`);
+      } catch (e) {
+        if (!(e instanceof ActionError) || !bot.isValid) throw e;
+        // A hit knocks the target back; on an island that often means over the edge.
+        if (done === 0) throw e;
+        await sleep(30);
+        if (!target.isValid) break;
+        return `Hit the ${name} ${done} times; it is now out of reach at ${posStr(cell)} (knocked back or over the edge) and still alive.`;
+      }
+    }
     if (!target.isValid) break;
     bot.lookAtEntity(target);
     await sleep(2);
@@ -756,10 +912,192 @@ async function attack(bot, args) {
   return `Killed the ${name} after ${done} hits.${gained.length ? " Picked up " + gained.join(", ") + "." : ""}`;
 }
 
+// ---------- shelter: a routine in code, because a model placing 70 blocks one by one gets it wrong ----------
+
+const isNight = () => {
+  const t = world.getTimeOfDay();
+  return t >= 12500 && t < 23500;
+};
+const solidAt = (bot, pos) => {
+  const id = typeAt(bot, pos);
+  return short(id) !== "air" && !isLiquidId(id) && !isReplaceableId(id);
+};
+
+/** The cells of a hut with a 3x3 room whose floor-level corner (lowest x and z of the 5x5 footprint) is `corner`. */
+function shelterCells(corner) {
+  const floor = [];
+  const walls = [];
+  const roof = [];
+  const ring = [];
+  for (let dx = 0; dx < 5; dx++) {
+    for (let dz = 0; dz < 5; dz++) {
+      const x = corner.x + dx;
+      const z = corner.z + dz;
+      floor.push({ x, y: corner.y, z });
+      roof.push({ x, y: corner.y + 3, z });
+      const edge = dx === 0 || dx === 4 || dz === 0 || dz === 4;
+      if (!edge) continue;
+      const cornerCell = (dx === 0 || dx === 4) && (dz === 0 || dz === 4);
+      ring.push({ x, z, cornerCell, out: { x: x + (dx === 0 ? -1 : dx === 4 ? 1 : 0), z: z + (dz === 0 ? -1 : dz === 4 ? 1 : 0) } });
+      walls.push({ x, y: corner.y + 1, z }, { x, y: corner.y + 2, z });
+    }
+  }
+  return { floor, walls, roof, ring, inside: { x: corner.x + 2, y: corner.y + 1, z: corner.z + 2 } };
+}
+
+/** Place `item` at every listed empty position, in whatever order has something to attach to. */
+async function buildCells(bot, item, cells) {
+  let left = cells.filter((p) => !solidAt(bot, p));
+  let placed = 0;
+  let lastError = "";
+  for (let round = 0; round < 6 && left.length > 0; round++) {
+    const before = left.length;
+    // Nearest first, so the bot is not walking back and forth.
+    const here = botCell(bot);
+    left.sort((a, b) => dist(a, here) - dist(b, here));
+    const next = [];
+    for (const pos of left) {
+      if (countItem(bot, item) < 1) return { placed, left: left.filter((p) => !solidAt(bot, p)), error: `ran out of ${item}` };
+      try {
+        await placeOne(bot, item, pos, false);
+        placed++;
+      } catch (e) {
+        if (!(e instanceof ActionError) || !bot.isValid) throw e;
+        if (/Stopped by the player/.test(e.message)) throw e;
+        lastError = e.message;
+        next.push(pos);
+      }
+    }
+    left = next.filter((p) => !solidAt(bot, p));
+    if (left.length === before) break;
+  }
+  return { placed, left, error: left.length ? lastError : "" };
+}
+
+/**
+ * Build a small stone hut: 5x5 footprint, 3x3 room, 2 high inside, full roof,
+ * one doorway. There is no door: take_shelter closes the doorway with two
+ * blocks from the inside and leave_shelter opens it again.
+ */
+async function buildShelter(bot, args) {
+  const island = getIsland();
+  const item = typeof args.item === "string" ? short(args.item) : "cobblestone";
+  const corner = toPos(args);
+  const cells = shelterCells(corner);
+  const room = [];
+  for (let dx = 1; dx <= 3; dx++) for (let dz = 1; dz <= 3; dz++) for (let dy = 1; dy <= 2; dy++) room.push({ x: corner.x + dx, y: corner.y + dy, z: corner.z + dz });
+  const inTheWay = [...room, ...cells.walls, ...cells.roof].filter((p) => solidAt(bot, p) && short(typeAt(bot, p)) !== item);
+  if (inTheWay.length > 0) fail(`The site is not clear: ${short(typeAt(bot, inTheWay[0]))} at ${posStr(inTheWay[0])}${inTheWay.length > 1 ? ` and ${inTheWay.length - 1} more blocks` : ""} is in the way. Pick an empty 5x5 area (x ${corner.x}..${corner.x + 4}, z ${corner.z}..${corner.z + 4}, with ${corner.y} as the floor level), next to the island so it can be reached.`);
+  const liquids = [...room, ...cells.floor, ...cells.walls].filter((p) => isLiquidId(typeAt(bot, p)));
+  if (liquids.length > 0) fail(`There is ${short(typeAt(bot, liquids[0]))} at ${posStr(liquids[0])} inside that area. Choose a site away from the generator and any water.`);
+  const need = [...cells.floor, ...cells.walls, ...cells.roof].filter((p) => !solidAt(bot, p)).length - 2;
+  const have = countItem(bot, item);
+  if (have < need) fail(`This shelter needs about ${need} ${item} and you have ${have}. Get ${need - have} more first (harvest_generator with deposit false, or take it from the chest).`);
+
+  // The doorway: a wall cell whose outside has ground to stand on, nearest to where the bot is now.
+  const here = botCell(bot);
+  const doorways = cells.ring
+    .filter((c) => !c.cornerCell)
+    .filter((c) => {
+      const out = { x: c.out.x, y: corner.y, z: c.out.z };
+      return solidAt(bot, out) && !solidAt(bot, add(out, 0, 1, 0)) && !solidAt(bot, add(out, 0, 2, 0));
+    })
+    .sort((a, b) => dist({ x: a.x, y: here.y, z: a.z }, here) - dist({ x: b.x, y: here.y, z: b.z }, here));
+  const doorway = doorways[0] ?? cells.ring.filter((c) => !c.cornerCell).sort((a, b) => dist({ x: a.x, y: here.y, z: a.z }, here) - dist({ x: b.x, y: here.y, z: b.z }, here))[0];
+  const door = [{ x: doorway.x, y: corner.y + 1, z: doorway.z }, { x: doorway.x, y: corner.y + 2, z: doorway.z }];
+  const isDoor = (p) => door.some((d) => samePos(d, p));
+
+  const report = [];
+  for (const [name, list] of [["floor", cells.floor], ["walls", cells.walls.filter((p) => !isDoor(p))], ["roof", cells.roof]]) {
+    const result = await buildCells(bot, item, list);
+    report.push(`${name}: ${list.length - result.left.length}/${list.length} in place${result.left.length ? ` (${result.left.length} missing, first at ${posStr(result.left[0])}: ${result.error})` : ""}`);
+    if (result.left.length > 0 && name === "floor") break; // nothing can stand on a missing floor
+  }
+  const missing = [...cells.floor, ...cells.walls.filter((p) => !isDoor(p)), ...cells.roof].filter((p) => !solidAt(bot, p));
+  if (missing.length === 0) {
+    island.shelter = { corner, inside: cells.inside, door, item };
+    setProp("skyai:island", island);
+  }
+  const torch = countItem(bot, "torch") > 0 ? " You have torches: place one inside." : " It is dark inside until a torch is placed there.";
+  return `${report.join("; ")}.\n${missing.length === 0 ? `SHELTER COMPLETE and recorded: room centre ${posStr(cells.inside)}, doorway at ${posStr(door[0])}. Use take_shelter to go in and close it, leave_shelter to come out.${torch}` : `NOT FINISHED: ${missing.length} blocks are missing. Fix the cause and call build_shelter again with the same corner; it only places what is missing.`}`;
+}
+
+function shelterOrFail() {
+  const shelter = getIsland()?.shelter;
+  if (!shelter) fail("No shelter is recorded. Build one with build_shelter first.");
+  return shelter;
+}
+
+const insideShelter = (bot, shelter) => {
+  const c = botCell(bot);
+  return Math.abs(c.x - shelter.inside.x) <= 1 && Math.abs(c.z - shelter.inside.z) <= 1 && Math.abs(c.y - shelter.inside.y) <= 1;
+};
+
+/** Walk into the shelter and close the doorway behind you. */
+async function takeShelter(bot) {
+  const shelter = shelterOrFail();
+  const item = shelter.item ?? "cobblestone";
+  const closed = shelter.door.every((p) => solidAt(bot, p));
+  if (insideShelter(bot, shelter) && closed) return "You are already inside the closed shelter.";
+  if (!insideShelter(bot, shelter)) {
+    if (closed) for (const p of shelter.door) await mineOne(bot, p, true);
+    const spot = shelter.inside;
+    // All the way to the middle of the room, so nothing of you is left in the doorway.
+    await walkTo(bot, (c) => c.x === spot.x && c.z === spot.z && c.y === spot.y, spot, `Cannot walk into the shelter at ${posStr(spot)}. Check the doorway at ${posStr(shelter.door[0])} with observe.`);
+  } else {
+    const spot = shelter.inside;
+    const c = botCell(bot);
+    if (c.x !== spot.x || c.z !== spot.z) await walkTo(bot, (cell) => cell.x === spot.x && cell.z === spot.z && cell.y === spot.y, spot, "Cannot reach the middle of the shelter.");
+  }
+  if (countItem(bot, item) < 2) return `You are inside, but the doorway at ${posStr(shelter.door[0])} is OPEN: you need 2 ${item} to close it and have ${countItem(bot, item)}.`;
+  for (const p of shelter.door) if (!solidAt(bot, p)) await placeOne(bot, item, p, false);
+  const sealed = shelter.door.every((p) => solidAt(bot, p));
+  return sealed ? "You are inside the shelter and the doorway is closed. Monsters cannot reach you. Chests, the crafting table and the furnace within reach still work from here." : `You are inside, but the doorway at ${posStr(shelter.door[0])} could not be closed.`;
+}
+
+/** Open the doorway and step out. */
+async function leaveShelter(bot) {
+  const shelter = shelterOrFail();
+  for (const p of [...shelter.door].reverse()) if (solidAt(bot, p)) await mineOne(bot, p, true, true);
+  const open = shelter.door.every((p) => !solidAt(bot, p));
+  return open ? `The doorway at ${posStr(shelter.door[0])} is open.${isNight() ? " It is still night: monsters may be outside." : ""}` : "The doorway could not be opened.";
+}
+
+/** Wait inside until morning, watching health. */
+async function waitForDay(bot) {
+  let waited = 0;
+  const healthBefore = attribute(bot, "minecraft:health");
+  while (isNight() && waited < 2400) {
+    await sleep(40);
+    waited += 40;
+    if (!bot.isValid) fail("You died while waiting.");
+    if ((attribute(bot, "minecraft:health") ?? 20) < (healthBefore ?? 20) - 4) return `Stopped waiting after ${Math.round(waited / 20)}s: you are being hurt (health ${attribute(bot, "minecraft:health")}/20). Deal with it.`;
+  }
+  return isNight() ? `Waited ${Math.round(waited / 20)}s; it is still night. Call wait_for_day again.` : `It is day now (waited ${Math.round(waited / 20)}s).`;
+}
+
+/** One line on how safe things are right now, for observe. */
+function safetyLine(bot) {
+  const t = world.getTimeOfDay();
+  const phase = t >= 12500 && t < 23500 ? "NIGHT (monsters spawn in the dark)" : t >= 11000 && t < 12500 ? "DUSK (night in under a minute and a half)" : "day";
+  const shelter = getIsland()?.shelter;
+  let monsters = 0;
+  try {
+    monsters = bot.dimension.getEntities({ location: bot.location, maxDistance: 24, families: ["monster"] }).length;
+  } catch {
+    // unknown
+  }
+  let where = "no shelter built yet";
+  if (shelter) where = insideShelter(bot, shelter) ? (shelter.door.every((p) => solidAt(bot, p)) ? "you are inside the closed shelter" : "you are inside the shelter with the doorway OPEN") : `shelter at ${posStr(shelter.inside)}, you are outside`;
+  const sword = listInventory(bot).some((e) => /_sword$/.test(e.id));
+  return `Safety: ${phase}; ${where}; ${monsters} monsters within 24 blocks; ${sword ? "you have a sword" : "you have NO sword"}.`;
+}
+
 const ACTIONS = {
   observe, move_to: moveTo, come_to_player: comeToPlayer, mine_block: mine, place_block: place, look_in_chest: lookInChest,
   take_from_chest: takeFromChest, put_in_chest: putInChest, craft, harvest_generator: harvestGenerator, wait, say,
-  remember_place: rememberPlace, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack,
+  remember_place: rememberPlace, give_to_player: giveToPlayer, emergency_sapling: emergencySapling,
+  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack,
 };
 
 /**
@@ -767,7 +1105,7 @@ const ACTIONS = {
  * { ok: false, needsApproval: "what the bot wants to do" }.
  */
 export async function runAction(method, args) {
-  if (method === "ping") return { ok: true, text: "pong", island: getIsland() ?? null, players: world.getAllPlayers().filter((p) => !isBot(p)).map((p) => p.name) };
+  if (method === "ping") return { ok: true, text: "pong", island: getIsland() ?? null, night: isNight(), players: world.getAllPlayers().filter((p) => !isBot(p)).map((p) => p.name) };
   if (method === "config") {
     if (args.name) setBotName(args.name);
     getBot();
@@ -776,6 +1114,7 @@ export async function runAction(method, args) {
   const handler = ACTIONS[method];
   if (!handler) return { ok: false, text: `Unknown action "${method}".` };
   let bot;
+  setBusy(true);
   try {
     bot = getBot();
     const before = takeNews();
@@ -801,5 +1140,7 @@ export async function runAction(method, args) {
     }
     if (e instanceof ActionError) return { ok: false, text: prefix + e.message + tail };
     return { ok: false, text: `${prefix}The action "${method}" was interrupted (${e}).${tail}` };
+  } finally {
+    setBusy(false);
   }
 }

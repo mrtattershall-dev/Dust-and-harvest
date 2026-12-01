@@ -104,8 +104,8 @@ Every item below was a real failure seen on the real server and then fixed:
 ## Roadmap toward autonomous progression
 
 1. **Verify on your setup:** join from the iPhone, chat round trip, `npm run verify -- --live` with Claude and with a local model.
-2. **Finish the player's abilities,** each with a check in `verify`: buckets and ice (to build a generator from the classic kit), hoe, seeds and bone meal, furnace use, eating, fighting.
+2. **Finish the player's abilities** (done, checked by `npm run verify:abilities`): buckets, hoe, seeds and bone meal, furnace use, eating, fighting. Still open: building a generator from the classic kit, fishing, breeding.
 3. **Routines in code,** like the generator harvest: tree cycle (cut, collect saplings, replant), platform and bridge building, crop harvest and replant.
-4. **Progression planner:** the classic challenge list as explicit goals with completion checks read from the world, so "play by yourself" has verifiable milestones instead of free-form play.
+4. **Progression planner** (first version done): a goal list in the prompt, a manual (`backend/manual.md`), notes, lessons and a record of recent failures carried between tasks. Still open: completion checks read from the world by code instead of by the model.
 5. **Better teamwork:** follow the player, hand over items, a shared task list on the web page, a spoken summary when you join.
 6. **Hardening:** automatic server updates, backups of the world before risky approved actions, a second island or the Nether.

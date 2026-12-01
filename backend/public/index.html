@@ -135,7 +135,8 @@
           <input id="approvalTimeoutSec" type="number" min="10" max="900">
         </div>
       </div>
-      <label><input type="checkbox" id="autonomous"> Let the AI keep playing on its own when idle (experimental, uses more tokens)</label>
+      <label><input type="checkbox" id="autonomous"> Let the AI keep playing on its own when idle (uses more tokens)</label>
+      <label><input type="checkbox" id="playAlone"> Keep playing while nobody is in the world (spends until the daily limit; when it stops, its player leaves the world so it cannot be killed)</label>
       <div class="row">
         <button class="primary" id="save">Save</button>
         <span class="hint" id="saved"></span>
@@ -199,6 +200,7 @@ function render() {
     $("botName").value = state.config.botName;
     $("listen").value = state.config.listen;
     $("autonomous").checked = state.config.autonomous;
+    $("playAlone").checked = state.config.playAlone;
     for (const key of NUMBERS) $(key).value = state.config[key];
     showAccount();
     const account = state.config.accounts[state.config.provider];
@@ -214,7 +216,7 @@ $("provider").onchange = showAccount;
 $("save").onclick = async () => {
   const body = {
     provider: $("provider").value, effort: $("effort").value, botName: $("botName").value.trim() || "Claude",
-    listen: $("listen").value, autonomous: $("autonomous").checked,
+    listen: $("listen").value, autonomous: $("autonomous").checked, playAlone: $("playAlone").checked,
     account: { apiKey: $("apiKey").value, model: $("model").value, baseUrl: $("baseUrl").value },
   };
   for (const key of NUMBERS) body[key] = Number($(key).value) || 0;

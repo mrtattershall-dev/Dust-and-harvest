@@ -8,6 +8,7 @@
     "setup": "node server/setup.mjs",
     "start": "node server/run.mjs",
     "verify": "node server/verify.mjs",
+    "verify:abilities": "node server/verify-abilities.mjs",
     "typecheck": "tsc -p addon/tsconfig.json"
   },
   "engines": { "node": ">=20" },

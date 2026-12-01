@@ -4,6 +4,7 @@
 import { world, system, GameMode, ItemStack } from "@minecraft/server";
 import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 import { findPath } from "./pathfind.js";
+import { sendEvent } from "./net.js";
 import { center, dist, fail, getProp, overworld, posStr, setProp, short, sleep } from "./util.js";
 
 export const REACH = 4.5;
@@ -12,6 +13,8 @@ export const REACH = 4.5;
 let bot;
 let botName = "Claude";
 let respawning = false;
+let lastUsed = 0; // game tick of the last time something needed the bot
+let busy = 0; // actions currently running
 const pendingNews = [];
 
 export function addNews(text) {
@@ -93,12 +96,38 @@ function spawnBot(at) {
 
 /** The AI's player, created on first use. */
 export function getBot() {
+  lastUsed = system.currentTick;
   if (bot && bot.isValid) return bot;
   if (respawning) fail("You are dead and respawning. Try again in a moment.");
   return spawnBot();
 }
 
 export const botExists = () => bot !== undefined && bot.isValid;
+
+/** The AI's player if it is in the world right now, without waking it up. */
+export const peekBot = () => (bot !== undefined && bot.isValid ? bot : undefined);
+export const setBusy = (on) => {
+  busy = Math.max(0, busy + (on ? 1 : -1));
+  lastUsed = system.currentTick;
+};
+export const idleTicks = () => (busy > 0 ? 0 : system.currentTick - lastUsed);
+
+/**
+ * Take the AI's player out of the world (inventory and position are kept and
+ * restored when it is next needed). Used while no human is online: a player
+ * standing alone through the night gets killed by monsters and loses everything.
+ */
+export function parkBot() {
+  if (!bot || !bot.isValid || respawning || busy > 0) return false;
+  saveInventory();
+  try {
+    bot.disconnect();
+  } catch {
+    return false;
+  }
+  bot = undefined;
+  return true;
+}
 
 /** The block cell the bot's feet are in. */
 export function botCell(player) {
@@ -294,9 +323,17 @@ export function startBotJobs() {
     if (!bot || event.deadEntity.id !== bot.id) return;
     const cause = event.damageSource?.cause ?? "unknown";
     const dead = bot;
+    let where = "";
+    try {
+      const l = dead.location;
+      where = ` at (${Math.floor(l.x)},${Math.floor(l.y)},${Math.floor(l.z)})`;
+    } catch {
+      // unknown
+    }
     respawning = true;
+    sendEvent({ type: "death", player: "", cause: String(cause), by: event.damageSource?.damagingEntity ? short(event.damageSource.damagingEntity.typeId) : "", where });
     setProp("skyai:bot", undefined);
-    addNews(`YOU DIED (cause: ${cause}). What you carried was dropped where you died (gone for good if that was the void). You respawned at the island spawn point with an empty inventory.`);
+    addNews(`YOU DIED${where} (cause: ${cause}). What you carried was dropped there (gone for good if that was the void) and disappears after about 5 minutes: go and pick it up first if it is reachable. You respawned at the island spawn point with an empty inventory.`);
     system.runTimeout(() => {
       // Replace the dead player with a fresh one at the island spawn point.
       try {

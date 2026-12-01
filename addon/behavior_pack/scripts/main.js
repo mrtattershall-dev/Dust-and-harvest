@@ -10,6 +10,7 @@ import { botExists, getBot, getIsland, isBot, loadBotName, startBotJobs } from "
 import { createIsland } from "./island.js";
 import { sendEvent, sendResult, startNet } from "./net.js";
 import { clearStop, requestStop } from "./util.js";
+import { startWatch } from "./watch.js";
 
 let queue = Promise.resolve();
 const seen = new Set();
@@ -48,6 +49,11 @@ world.afterEvents.chatSend.subscribe((event) => {
 
 world.afterEvents.playerSpawn.subscribe((event) => {
   if (!event.initialSpawn || isBot(event.player)) return;
+  try {
+    getBot(); // bring the AI's player back if it was parked while nobody was online
+  } catch {
+    // created on first use instead
+  }
   sendEvent({ type: "join", player: event.player.name });
 });
 
@@ -56,10 +62,17 @@ world.afterEvents.playerLeave.subscribe((event) => {
 });
 
 startBotJobs();
+startWatch();
 
 world.afterEvents.worldLoad.subscribe(() => {
   loadBotName();
   system.run(async () => {
+    try {
+      // Fire from the generator's lava must never spread to the tree, the chest or anything built.
+      world.getDimension("overworld").runCommand("gamerule dofiretick false");
+    } catch {
+      // not critical
+    }
     try {
       if (!getIsland()) {
         let kit = "milestone";

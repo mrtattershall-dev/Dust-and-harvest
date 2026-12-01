@@ -22,7 +22,7 @@ const same = (a, b) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export function startBackend({ port = 8765, dataDir, makeProvider, quiet = false }) {
+export function startBackend({ port = 8765, dataDir, makeProvider, quiet = false, playAlone = false }) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const config = new Config(dataDir);
   const budget = new Budget(dataDir, config);
@@ -46,7 +46,7 @@ export function startBackend({ port = 8765, dataDir, makeProvider, quiet = false
     if (!quiet) console.log(`[ai:${kind}] ${text}`);
   };
 
-  const agent = new Agent({ link, config, budget, log, dataDir, makeProvider });
+  const agent = new Agent({ link, config, budget, log, dataDir, makeProvider, playAlone });
   link.on("connected", () => log("info", "Minecraft server connected."));
   link.on("disconnected", () => log("info", "Minecraft server disconnected."));
   link.on("event", (event) => agent.onEvent(event));

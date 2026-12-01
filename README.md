@@ -79,7 +79,7 @@ Commands that work without the AI model:
 | `!status` | What it is doing, its position, health, hunger, inventory, today's AI usage |
 | `!stop` | Stop the current action and task |
 | `!come` | Walk to you |
-| `!auto on` / `!auto off` | Keep playing by itself when idle (experimental) |
+| `!auto on` / `!auto off` | Keep playing by itself when idle (see "Playing by itself") |
 | `yes` / `no` | Answer a permission request |
 | `!help` | List these |
 
@@ -88,7 +88,7 @@ Commands that work without the AI model:
 ## Two starting kits
 
 - **Milestone (default):** the island already has a working cobblestone generator and the chest holds a stone pickaxe. This is for the first prototype: it tests observing and acting before any risky building.
-- **Classic:** the original start (chest with a lava bucket and two ice, nothing built). Use `npm run setup -- --accept-eula --classic` on a new world. The AI cannot use buckets yet, so you would build the generator yourself.
+- **Classic:** the original start (chest with a lava bucket and two ice, nothing built). Use `npm run setup -- --accept-eula --classic` on a new world. The AI can use buckets and ice, but building a generator from this kit by itself has not been tested.
 
 To start over, stop the server and delete `bds/worlds/skyblock`, then run setup again.
 
@@ -110,6 +110,7 @@ npm start
 - It observes the real world, including a generator running on real water and lava physics.
 - Instruction to verified result: it takes the pickaxe from the chest, mines real cobblestone, picks it up, stores it in the chest, and reports the true counts.
 - Walking, cutting logs, crafting, placing blocks, dying and respawning.
+- `npm run verify:abilities` (33 checks): hoe, planting, bone meal, harvesting, pouring and scooping water, furnace smelting, eating, placing a row of blocks, killing a mob, tree and sapling warnings, the emergency sapling and its permission, a monster noticed and fought off with no AI model, a full shelter built, sealed and holding against two zombies at night, and the AI's player leaving the world when nobody is online and coming back with its inventory.
 - Permission requests, `!status`, the web page, spending limits being recorded.
 - The model link for OpenAI-compatible servers, using a stand-in server that speaks that format.
 
@@ -122,11 +123,14 @@ npm start
 | A real AI model (Claude or Ollama) | Save your key or model on the web page, stop `npm start`, then run `npm run verify -- --live`. It sends the same instruction through your model and checks the chest. This costs a few cents on Claude. |
 | `ant auth login` credentials | Run `ant auth login`, leave the key blank, then `npm run verify -- --live`. |
 | How the AI's player looks on your screen | It should appear as a normal player with the default skin. |
-| Playing by itself (`!auto on`) | Experimental. Watch the first few tasks and the usage line. |
+| Playing by itself over hours | Tested in short trials in a throwaway world. A full night alone, and the later goals, have not been watched end to end. |
+| Anything that reacts to a real player | The danger warning in chat, bringing blocks when you run low, the greeting when you join and `give_to_player` need a human in the world, so none of them has been run. |
 
 ## Run the test yourself
 
 ```bash
+npm run verify:abilities   # real server: farming, buckets, smelting, eating, fighting, trees, shelter, night, away (no AI cost, about 5 minutes)
+node server/trial-auto.mjs 8   # watch it play by itself for 8 minutes with your AI model, in a throwaway world
 npm run verify             # real server, real actions, scripted decisions, no AI cost (about 1 minute)
 npm run verify -- --live   # same, but your configured AI model makes the decisions
 ```
@@ -135,6 +139,29 @@ It uses a throwaway world and leaves yours alone. Stop `npm start` first.
 
 ## What the AI can and cannot do today
 
-Can: look around, walk, mine with the right tool, pick up drops, place blocks, plant saplings, use chests, craft, run the cobblestone harvesting routine, chat, remember places and notes.
+Can: look around, walk, mine with the right tool, pick up drops, place blocks, plant saplings and seeds, use chests, craft, run the cobblestone harvesting routine, till soil, use bone meal, fill and pour buckets, smelt, eat, fight mobs, build a stone shelter in one call and seal itself inside for the night, hand you items, chat in its own voice, keep notes, lessons, projects and an adventure journal, and look things up in its Skyblock manual.
 
-Cannot yet: buckets, farming, smelting, fighting, eating. It will say so if asked. See the roadmap in the architecture document.
+Cannot yet: fishing, breeding animals, trading, sleeping in a bed, lighting a Nether portal, voice, more than one AI player. It will say so if asked.
+
+## Playing by itself
+
+`!auto on` (or the switch on the web page) makes the AI keep playing whenever it has no instruction from you. It works down a goal list: wood, a stone stock, widening the island, light, a bridge to the sand island, water and a farm, food, more trees, a home, then the classic 50 challenges. Between tasks it keeps:
+
+- **notes** on which goals are done,
+- **lessons** it recorded after something failed (shown to it at the start of every later task),
+- **recent failed actions**, so it does not repeat them unchanged.
+
+By default it only plays, and only spends, while a human player is in the world. `!away on` (or the second switch on the web page) lets it keep playing while nobody is there, until the daily spending limit; on `claude-haiku-5-5` that is roughly 10 cents an hour. Whenever it is not going to play (switch off, limit reached) and nobody is online, its player is taken out of the world after a minute, with its inventory kept, so it cannot be killed overnight. Your chat instructions always take priority.
+
+**Staying alive.** Things that cannot wait for an AI model are plain code:
+
+- a monster near you: its player shouts a warning in chat at once ("Mike, zombie behind you!") and, if it is not busy, fights it;
+- every observation carries a *Trees* line (logs standing, saplings planted and carried, with warnings) and a *Safety* line (day, dusk or night, shelter, monsters near, sword);
+- `build_shelter` builds a complete stone hut in one call; `take_shelter` walks in and closes the doorway; with you online and play-by-itself off, it is put in its shelter at dusk automatically;
+- cutting the last tree with no sapling, digging up a planted sapling, and the emergency sapling (only offered when there is no tree and no sapling anywhere) all need your yes.
+
+Its instructions add the judgement: saplings before anything else, bank valuables before risky work, what is worth a risk and what is not, a dusk-and-night routine.
+
+**Character and memory.** It has its own voice, greets you with what changed since you were last on, names and tracks its own projects, writes an adventure journal (`data/journal.jsonl`) it can search when you ask "remember when...", and records tastes it develops. It notices what you hold and brings more blocks when you run low while building.
+
+**The manual.** `backend/manual.md` is a Skyblock manual written for this project from the [Minecraft Wiki Skyblock tutorial](https://minecraft.wiki/w/Tutorial:Skyblock) and the [classic challenge list](https://www.game.guide/minecraft-skyblock-challenges-list). The AI opens one topic at a time with its `read_manual` action. Edit the file to teach it something; restart `npm start` afterwards.

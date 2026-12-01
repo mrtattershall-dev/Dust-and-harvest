@@ -19,13 +19,14 @@ const DEFAULTS = {
   effort: "low",
   listen: "all", // "all": every chat line is for the AI; "mention": only lines containing its name
   autonomous: false,
+  playAlone: false, // keep playing on its own even when no human is in the world
   maxStepsPerTask: 30,
   dailyUsdLimit: 2,
   dailyTokenLimit: 3000000,
   approvalTimeoutSec: 120,
   accounts: {}, // per provider: { apiKey, model, baseUrl }
 };
-const PLAIN_KEYS = ["provider", "botName", "effort", "listen", "autonomous", "maxStepsPerTask", "dailyUsdLimit", "dailyTokenLimit", "approvalTimeoutSec"];
+const PLAIN_KEYS = ["provider", "botName", "effort", "listen", "autonomous", "playAlone", "maxStepsPerTask", "dailyUsdLimit", "dailyTokenLimit", "approvalTimeoutSec"];
 
 export class Config {
   constructor(dataDir) {
