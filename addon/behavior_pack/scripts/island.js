@@ -51,6 +51,29 @@ export async function waitForChunk(dim, pos) {
   return false;
 }
 
+/**
+ * A stone lid over the generator's trench, one block above it. Without it,
+ * players fall into the water hole and drown, monsters stand in the water
+ * where they never burn, and a step onto the lava side is fatal. The
+ * generator works the same underneath; the cobblestone is still mined from
+ * the notch beside it.
+ */
+export function coverGenerator(dim, generator) {
+  let placed = 0;
+  for (const p of [generator.water, generator.hole, generator.cobble, generator.lava]) {
+    try {
+      const above = dim.getBlock({ x: p.x, y: p.y + 1, z: p.z });
+      if (above?.isAir) {
+        above.setType("minecraft:cobblestone");
+        placed++;
+      }
+    } catch {
+      // not loaded
+    }
+  }
+  return placed;
+}
+
 /** Create the islands. The top (grass) layer of the main island is at y=64. */
 export async function createIsland(kit) {
   const dim = overworld();
@@ -100,6 +123,7 @@ export async function createIsland(kit) {
     const stand = { x: cobble.x, y: oy, z: z + 1 };
     set(dim, stand.x, stand.y, stand.z, "air");
     island.generator = { water, hole, cobble, lava, stand };
+    coverGenerator(dim, island.generator);
     fillChest(dim, chest, [["stone_pickaxe", 1], ["ice", 1]]);
   }
 

@@ -115,7 +115,7 @@ try {
   check("The AI joined the world as a player", true, `server log: "Player Spawned: ${spawned}"`);
 
   // 2. It observes real world state (the generator runs on real game physics).
-  await until("the generator to make its first cobblestone", async () => /cobblestone \[1\]: y=64: z=1 x=3/.test((await link.rpc("observe", { radius: 5 }, 20000)).text), 60000);
+  await until("the generator to make its first cobblestone", async () => /cobblestone \[\d+\]: y=64: z=1 x=3/.test((await link.rpc("observe", { radius: 5 }, 20000)).text), 60000);
   const observation = (await link.rpc("observe", { radius: 5 }, 20000)).text;
   check("Observation shows the real world", /water\(source\)/.test(observation) && /lava\(source\)/.test(observation) && /chest \[1\]/.test(observation) && /hunger \d+\/20/.test(observation), observation.split("\n")[0]);
 

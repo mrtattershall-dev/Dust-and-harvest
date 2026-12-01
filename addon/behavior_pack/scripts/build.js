@@ -325,7 +325,8 @@ const night = () => {
 };
 
 async function sleepInBed(bot) {
-  const bed = nearbyBlock(bot, "bed");
+  const recorded = getIsland()?.bed;
+  const bed = nearbyBlock(bot, "bed") ?? (recorded && short(typeAt(bot, recorded)) === "bed" ? recorded : undefined);
   if (!bed) fail("No bed within reach. Place one first (place_block with item bed; it needs two free floor cells in a row). 3 wool + 3 planks craft one, or the Trading Post sells one for 30 coins.");
   if (!night()) fail("You can only sleep at night.");
   // A bed only lets you in from right beside it.

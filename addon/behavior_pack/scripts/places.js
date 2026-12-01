@@ -5,7 +5,7 @@
 // Bedrock has no script call that changes a biome, so these are islands made
 // of each biome's blocks, plants and trees, not real biome regions.
 import { BlockPermutation } from "@minecraft/server";
-import { buildTree, fillChest, set, waitForChunk } from "./island.js";
+import { buildTree, coverGenerator, fillChest, set, waitForChunk } from "./island.js";
 import { getProp, overworld, setProp, sleep } from "./util.js";
 
 /** Offsets are from the home island's origin; `half` is the island's half-width at the top. */
@@ -188,6 +188,17 @@ export async function ensurePlaces() {
     console.warn(`[SkyAI] place ready: ${def.title} at ${place.x},${y},${place.z}`);
   }
   island = getIslandRecord() ?? island;
+  // Worlds made before the generator had a lid get one now.
+  if (island.generator && !island.generatorLid) {
+    try {
+      const placed = coverGenerator(dim, island.generator);
+      island.generatorLid = true;
+      setProp("skyai:island", island);
+      if (placed) console.warn(`[SkyAI] generator covered with a stone lid (${placed} blocks)`);
+    } catch (e) {
+      console.warn(`[SkyAI] generator lid failed: ${e}`);
+    }
+  }
   if (island.places.market && !island.marketBridge) {
     try {
       await marketBridge(dim, island, island.places.market);

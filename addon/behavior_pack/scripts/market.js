@@ -298,7 +298,7 @@ export function auctionList(player, key, sellerName, itemName, count, price) {
   } catch {
     stackable = false;
   }
-  if (item === "mob_spawner") return { ok: false, text: "Spawners cannot be listed (the listing would lose which kind they are). Hand them over directly." };
+  if (item === "mob_spawner" || item === "paper") return { ok: false, text: "Labelled items (spawners, seed mixes) cannot be listed: the listing would lose what kind they are. Hand them over directly." };
   if (!stackable) return { ok: false, text: `${item} cannot be listed: only stackable goods (blocks, food, ingots, drops) go in the auction house. Hand tools and armor over directly.` };
   remove(container, item, n);
   const id = data.next++;

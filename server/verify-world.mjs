@@ -246,6 +246,7 @@ try {
     // The exact stall from the live world: a monster standing in the generator's water hole.
     await act("move_to", { x: 2, y: 65, z: 0 }, 60000);
     await command("kill @e[family=monster]");
+    await command("setblock 2 65 1 air"); // take the lid off the hole for this check
     await command("summon husk 2 63 1");
     await command("effect @e[type=husk] slowness 120 255 true");
     await sleep(1500);
@@ -291,12 +292,12 @@ try {
     await command("scriptevent skyai:coins #bot 1000");
     let r = await act("go_to", { place: "market" }, 240000);
     r = await act("buy", { item: "skeleton_spawner", count: 2 });
-    check("Two skeleton spawners are bought at the post", r.ok && /Bought skeleton_spawner x2 for 800 coins/.test(r.text) && (await has("mob_spawner")), r.text);
+    check("Two skeleton spawners are bought at the post", r.ok && /Bought skeleton_spawner x2 for 800 coins/.test(r.text) && (await has("skeleton_spawner")), r.text);
     await act("move_to", { x: 2, y: 65, z: 2 }, 240000);
     r = await act("spawner", { action: "place", kind: "skeleton", x: 0, y: 65, z: 2 });
     check("A spawner is placed and the mission is paid", r.ok && /Placed: Skeleton spawner x1/.test(r.text) && /MISSION COMPLETE: Loot machine/.test(r.text), r.text);
     r = await act("spawner", { action: "place", kind: "skeleton", x: 0, y: 65, z: 2 });
-    check("A second one of the same kind stacks onto it", r.ok && /Skeleton spawner x2/.test(r.text) && !(await has("mob_spawner")), r.text);
+    check("A second one of the same kind stacks onto it", r.ok && /Skeleton spawner x2/.test(r.text) && !(await has("skeleton_spawner")), r.text);
     let seen = (await act("observe", { radius: 3 })).text;
     check("It stands as a spawner cage, spawns nothing, and is listed in the observation", /mob_spawner \[1\]/.test(seen) && /Your spawners: skeleton x2 at \(0,65,2\)/.test(seen) && !/skeleton id=/.test(seen), seen.split("\n").filter((l) => /spawner/.test(l)).join(" | ").slice(0, 400));
     await command("scriptevent skyai:age 60");
@@ -314,7 +315,7 @@ try {
     check("Breaking it by hand does not destroy it", /mob_spawner \[1\]/.test(seen), r.text);
     r = await act("spawner", { action: "pick_up", x: 0, y: 65, z: 2 });
     seen = (await act("observe", { radius: 3 })).text;
-    check("Picking it up returns the whole stack", r.ok && /Picked up skeleton spawner x2/.test(r.text) && /mob_spawner x2/.test(seen.split("\n")[0]) && !/mob_spawner \[1\]/.test(seen), `${r.text} | ${seen.split("\n")[0]}`);
+    check("Picking it up returns the whole stack", r.ok && /Picked up skeleton spawner x2/.test(r.text) && /skeleton_spawner x2/.test(seen.split("\n")[0]) && !/mob_spawner \[1\]/.test(seen), `${r.text} | ${seen.split("\n")[0]}`);
   });
 
   await group("Persistence", async () => {
@@ -325,6 +326,7 @@ try {
       // checked below
     }
     const seen = (await act("observe", { radius: 2 })).text;
+    check("Spawners in its pockets are still skeleton spawners after it was parked and restored", /skeleton_spawner x2/.test(seen.split("\n")[0]), seen.split("\n")[0]);
     check("After being parked and brought back it still wears its armor and has its coins", /Armor worn: iron_chestplate, iron_boots/.test(seen) && Number(/Coins: (\d+)/.exec(seen)?.[1]) === before, seen.split("\n").filter((l) => /Armor|Coins/.test(l)).join(" | "));
   });
 } catch (error) {

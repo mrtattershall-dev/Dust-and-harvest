@@ -6,6 +6,7 @@ import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 import { findPath } from "./pathfind.js";
 import { sendEvent } from "./net.js";
 import { setLedgerBotName } from "./ledger.js";
+import { labelOf } from "./labels.js";
 import { center, dist, fail, getProp, overworld, posStr, setProp, short, sleep } from "./util.js";
 
 export const REACH = 4.5;
@@ -62,7 +63,16 @@ export function saveInventory() {
     const item = c.getItem(i);
     if (!item) continue;
     const durability = item.getComponent("minecraft:durability");
-    items.push({ s: i, id: item.typeId, n: item.amount, d: durability ? durability.damage : 0 });
+    const entry = { s: i, id: item.typeId, n: item.amount, d: durability ? durability.damage : 0 };
+    // Labelled items (spawners of a kind, seed mixes) are nothing without their label.
+    try {
+      const lore = item.getLore();
+      if (lore.length) entry.lore = lore;
+      if (item.nameTag) entry.name = item.nameTag;
+    } catch {
+      // saved without a label
+    }
+    items.push(entry);
   }
   // Worn armor and the off hand are not part of the inventory container.
   const worn = [];
@@ -100,6 +110,8 @@ function restoreInventory(player, saved) {
       const stack = new ItemStack(entry.id, entry.n);
       const durability = stack.getComponent("minecraft:durability");
       if (durability && entry.d) durability.damage = entry.d;
+      if (entry.lore) stack.setLore(entry.lore);
+      if (entry.name) stack.nameTag = entry.name;
       c.setItem(entry.s, stack);
     } catch {
       // item no longer exists in this game version
@@ -187,7 +199,11 @@ export function listInventory(player) {
 /** Totals per item id (short names). */
 export function inventoryTotals(player) {
   const totals = {};
-  for (const e of listInventory(player)) totals[short(e.id)] = (totals[short(e.id)] ?? 0) + e.amount;
+  const c = container(player);
+  for (let i = 0; i < c.size; i++) {
+    const item = c.getItem(i);
+    if (item) totals[labelOf(item)] = (totals[labelOf(item)] ?? 0) + item.amount;
+  }
   return totals;
 }
 
@@ -195,6 +211,27 @@ export function countWhere(player, predicate) {
   return listInventory(player).reduce((n, e) => (predicate(e.id) ? n + e.amount : n), 0);
 }
 export const countItem = (player, id) => countWhere(player, (other) => short(other) === short(id));
+
+/** Count by shown name: "spring_seed_mix" and "skeleton_spawner" as well as plain item names. */
+export function countLabel(player, name) {
+  const c = container(player);
+  let n = 0;
+  for (let i = 0; i < c.size; i++) {
+    const item = c.getItem(i);
+    if (item && (labelOf(item) === name || short(item.typeId) === name)) n += item.amount;
+  }
+  return n;
+}
+
+/** The first inventory slot holding an item with this shown name, or undefined. */
+export function slotOfLabel(player, name) {
+  const c = container(player);
+  for (let i = 0; i < c.size; i++) {
+    const item = c.getItem(i);
+    if (item && labelOf(item) === name) return i;
+  }
+  return undefined;
+}
 
 /** Remove up to `amount` items matching predicate. */
 export function removeWhere(player, predicate, amount) {
@@ -338,7 +375,56 @@ export async function approach(player, pos, avoid = [], within = REACH) {
 
 // ---------- lifecycle ----------
 
+// ---------- catching a slip ----------
+// The game's own walking sometimes overshoots a ledge, which on a sky island
+// means the void and everything carried. A human holds the sneak key at an
+// edge and cannot walk off; this is the same protection. It only catches a
+// slip: a player knocked off by a monster's hit still falls.
+let lastSafe; // last spot with ground under the feet
+let lastHurt = -9999;
+
+function solidBelow(player, depth) {
+  const l = player.location;
+  for (let d = 0; d <= depth; d++) {
+    try {
+      const block = player.dimension.getBlock({ x: Math.floor(l.x), y: Math.floor(l.y) - d, z: Math.floor(l.z) });
+      if (block && !block.isAir && !block.isLiquid) return true;
+    } catch {
+      return true; // unloaded: do not guess
+    }
+  }
+  return false;
+}
+
+function watchFooting() {
+  if (!bot || !bot.isValid || respawning) return;
+  const l = bot.location;
+  if (solidBelow(bot, 1)) {
+    lastSafe = { x: Math.floor(l.x) + 0.5, y: Math.floor(l.y + 0.3), z: Math.floor(l.z) + 0.5 };
+    return;
+  }
+  if (!lastSafe || l.y > lastSafe.y - 4 || solidBelow(bot, 12)) return; // a jump, a step down, or a fall onto something
+  if (system.currentTick - lastHurt < 60) return; // knocked off: that one is on the player
+  try {
+    bot.teleport(lastSafe);
+    bot.clearVelocity();
+    addNews(`You slipped off the edge near (${Math.floor(lastSafe.x)},${lastSafe.y},${Math.floor(lastSafe.z)}) and caught yourself. Nothing was lost this time. Put a rim there (build_structure kind wall, height 1) before working at that edge again.`);
+  } catch {
+    // too late
+  }
+}
+
 export function startBotJobs() {
+  system.runInterval(() => {
+    try {
+      watchFooting();
+    } catch {
+      // keep watching
+    }
+  }, 2);
+  world.afterEvents.entityHurt.subscribe((event) => {
+    if (bot && event.hurtEntity.id === bot.id && event.damageSource?.damagingEntity) lastHurt = system.currentTick;
+  });
   system.runInterval(() => {
     try {
       saveInventory();

@@ -10,7 +10,8 @@
     "verify": "node server/verify.mjs",
     "verify:abilities": "node server/verify-abilities.mjs",
     "typecheck": "tsc -p addon/tsconfig.json",
-    "verify:world": "node server/verify-world.mjs"
+    "verify:world": "node server/verify-world.mjs",
+    "verify:chores": "node server/verify-chores.mjs"
   },
   "engines": {
     "node": ">=20"

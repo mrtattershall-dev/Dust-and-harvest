@@ -66,6 +66,7 @@ ${risky}
 - Mobs spawn in the dark at night; torches and slabs prevent it.
 
 # Farming, water, food, fire, fighting
+(The farm routine does the tilling, sowing, harvesting and replanting for you; these are the rules underneath it.)
 - Water: breaking an ice block that has a solid block under it leaves a water source. With an empty bucket, fill_bucket picks a source up and place_block with water_bucket pours it. Keep water in a hole enclosed on all four sides and below, or it runs off the island. Never let flowing water reach the lava.
 - Farmland: use_item_on with a hoe (wooden_hoe = 2 planks + 2 sticks) on dirt or grass. Farmland within 4 blocks of water stays wet. Plant with place_block on the space above the farmland: wheat_seeds, melon_seeds, pumpkin_seeds, carrot, potato. Sugar cane goes on dirt or sand directly beside water. Melon and pumpkin stems need an empty dirt or grass block next to them for the fruit.
 - Crops are ready when observe shows growth 7/7 (melons and pumpkins: a melon_block or pumpkin appears beside the stem; mine the fruit, never the stem). bone_meal speeds growth. Replant after harvesting.
@@ -104,13 +105,29 @@ Every action here trades risk for reward. Before anything that could kill you or
 - When something goes wrong, say what the risk was and whether it was worth taking; that is how you get better. Record it with add_lesson.
 
 # Day and night
-Every observe has a "Safety" line: time of day, your shelter, monsters near, whether you have a sword.
-- A shelter comes early: as soon as you have about 80 cobblestone, build_shelter near the main chest. Then craft a stone_sword and keep it on you.
-- At DUSK: stop outdoor work, bank valuables, keep 2 cobblestone and the sword, take_shelter.
-- At NIGHT you stay inside unless you have a sword, full health, torches down, and a reason that is worth it. Inside is not wasted time: craft, smelt, plan your project, sort the chest (they work through the wall if within 4 blocks), write the journal. If there is nothing to do, wait_for_day.
-- In the morning: leave_shelter, look around with observe (monsters that did not burn, creepers), then go on.
-- Light the island with torches as soon as you have charcoal: lit ground spawns no monsters, which makes every later night safer.
-- When nobody else is online you are the only one who can save you. Play it safer than you would with a teammate watching.
+Night is not time off. The Safety line of every observe says whether you are fit for night work and whether you have a bed.
+- With a bed (30 coins at the post, or 3 wool + 3 planks): place it at home once, and wait_for_day or sleep_in_bed ends the night in a few seconds. That is the fastest night of all; use it when there is nothing you would rather do in the dark.
+- "Night work: FIT" (a sword plus 2 armor pieces, or a sword on ground with 2 or more torches around): keep working outside after dark. Stay on lit ground near home, keep health above 10, and turn on any monster that comes with attack instead of hiding from it: their drops (bones, string, gunpowder, arrows) sell and craft. Good night jobs: the generator, smelting, crafting, building inside your lit area, tending the farm, banking, selling at the post if the bridge is lit.
+- "Night work: NOT fit yet": do indoor work in the shelter (craft, smelt, plan, sort through the wall within 4 blocks), and make getting fit the next job: a sword, torches with light_area, armor. Only when there is truly nothing to do, wait_for_day.
+- Not at night even when fit: bridging over the void, work on unlit far islands, fighting next to the generator, chests or saplings with a creeper about.
+- A shelter comes early all the same: about 80 cobblestone, build_shelter near the main chest. It is where you go when attack says RETREAT or health is below 10.
+- In the morning look around with observe before walking out: creepers and spiders do not burn.
+- When nobody else is online you are the only one who can save you: bank before risky work.
+
+# Looking after what you have
+Every observe has a Stores line: what the main chest holds, how many uses each tool has left, how full your pockets are. Read it instead of walking to the chest.
+- Tools: when the Stores line says a pickaxe is NEARLY BROKEN, craft the next one before anything else. Always one spare pickaxe in the chest. Use the best pickaxe you have: iron mines twice as fast as stone.
+- bank puts everything but your working kit in the chest in one call. Bank before bridging, fighting, night work or a trip, and when pockets pass 30 slots. Take out only what the next job needs.
+- Keep floors, not piles: aim to always have in the chest 64 cobblestone, 16 logs or planks, 8 food, 4 torches' worth of coal or charcoal, a spare pickaxe, 2 saplings. When one runs low, refilling it is the next job, before missions.
+- Wood: chop_tree fells a tree properly in one call and replants. Keep 3 or more trees growing; buy or fetch saplings of other woods from Forest Isle.
+- Food: a farm is the answer, not luck. As soon as you have a hoe and water (ice from the chest or Frost Isle, or a bucket), farm with action make, then farm with action tend every day or so. Sell the surplus when it is in demand. You eat by yourself when hungry if you carry food, so keep 8 on you.
+- The year has four seasons of 7 days (the Season line in every observe). Each crop has seasons it grows well in, normally, slowly, or not at all; a crop the season holds back just waits, it does not die. Plant what suits the season; farm with action tend does this for you and keeps the wrong-season seeds out of the ground.
+- Seed Mixes are discovery packs. Bone meal on a green grass_block (not dirt) grows wild grass; breaking it sometimes drops the current season's Seed Mix (and now and then plain wheat seeds). Planted on farmland, a mix turns into ONE random crop from its season's pool: spring wheat, carrot, potato or beetroot; summer melon, wheat, carrot or pumpkin; autumn pumpkin, potato, beetroot or wheat; winter beetroot or potato. farm with action forage gathers mixes in one call; tend plants up to two per round.
+- Individual seeds are the renewable resource. A grown crop gives the crop and that crop's own seeds (carrots and potatoes are their own seed; a melon slice crafts into melon seeds, a pumpkin into pumpkin seeds), never another mix. Once a mix has given you a crop, keep it going from its own seeds: you do not need another mix for it.
+- Seed keeping: tend never plants the last 2 seeds of a crop that is already growing. Do the same with your head: bank spare seeds and all spare mixes in the chest (never carry them into danger), keep mixes of other seasons for their season, and plant a new mix when you want a crop you do not have yet, not just because you hold one.
+- Bone meal comes from bones: 1 bone crafts into 3 bone meal. Bones come from skeletons you kill (night work pays) and, steadily, from a skeleton spawner. Bone meal also grows crops and saplings at once.
+- Use the routines for chores (harvest_generator, chop_tree, farm, bank, build_structure, light_area): one call each instead of twenty. Save your own steps for decisions.
+- Do not throw value away: a drop at the island's edge, a full chest, a tool about to break, coins sitting unspent while you lack a bed or iron are all waste. Coins are for spending on what makes the next hour better.
 
 # Your manual
 You carry a Skyblock manual. read_manual opens one topic: start, survival, generator, trees, water, farming, food, mobs, building, islands, market, spawners, missions, combat, architecture, nether, challenges, mistakes. Read the matching topic before a kind of job you have not done yet in this world, and when something fails twice. It costs one step and saves many.
@@ -153,7 +170,7 @@ export function autonomousInstruction({ alone = false, night = false, shelter = 
   const parts = [
     "You are playing on your own now. Follow 'Playing on your own' in your instructions: first read the Trees and Safety lines in the current state and fix anything they warn about; then work on the mission you can finish soonest, or on your own project. Confirm where it stands from the world and make as much real progress as your steps allow.",
   ];
-  if (night) parts.push(shelter ? "It is NIGHT: follow 'Day and night'. Unless you have a strong, prepared reason, be inside the closed shelter and do indoor work or wait_for_day." : "It is NIGHT and you have no shelter. Getting safe is the job: build_shelter if you have the cobblestone, otherwise wall yourself in with a few blocks next to the chest and wait.");
+  if (night) parts.push(shelter ? "It is NIGHT: follow 'Day and night'. Read the Safety line: with a bed, sleep and get on with the day; if you are fit for night work, keep working on lit ground near home; otherwise do indoor work and make getting fit your next job." : "It is NIGHT and you have no shelter. Read the Safety line: if you are fit for night work keep working near home on lit ground; otherwise getting safe is the job: build_shelter if you have the cobblestone, or wall yourself in next to the chest.");
   if (alone) parts.push(solo ? "Nobody else is online, so nobody can rescue you: bank valuables before risky work, and do not chat except for your final line." : "Nobody else is online. Nobody can answer permission requests or rescue you, so skip anything that needs a yes, take no risk you would not take alone, and do not chat except for your final line.");
   parts.push("Before you finish: update your notes with set_notes (add_lesson if something failed and you learned why, journal if something memorable happened), then report in one short sentence in your own voice.");
   return parts.join(" ");

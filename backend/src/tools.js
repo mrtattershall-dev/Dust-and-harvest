@@ -156,6 +156,21 @@ export const TOOLS = [
     parameters: obj({ confirm }),
   },
   {
+    name: "farm",
+    description: "Routine for the whole farm in one call. action 'forage': spends bone meal (count, default 2) on green grass blocks near you and breaks the wild grass that grows; some of it drops the current season's Seed Mix (see the Season line in observe). action 'tend' (default): harvests every ripe crop and replants it with its own seed, picks melons, pumpkins and sugar cane, sows empty farmland with the seeds you carry that suit the season (keeping the last 2 of each established crop and keeping wrong-season seeds back), and plants up to two Seed Mixes, each of which becomes one random crop of its season (set bone_meal true to also spend bone meal on growing crops). action 'make': lays out a farm at x,y,z = a ground block you walk on that is at least one block in from every edge: digs the water hole there, fills it from a water_bucket or an ice block you carry, tills up to count (default 8) dirt or grass blocks around it with your hoe, and sows them. Needs a hoe, and water or ice unless a water source is already at that position.",
+    parameters: obj({ action: { type: "string", enum: ["tend", "make", "forage"] }, ...xyz, count: { type: "integer", description: "make: farmland blocks wanted, default 8. forage: bone meal to spend, default 2" }, bone_meal: { type: "boolean" }, radius: { type: "integer" } }),
+  },
+  {
+    name: "chop_tree",
+    description: "Routine: fell the nearest tree (or the one nearest x,z) the safe way in one call: breaks its leaves first for saplings, sticks and apples, then the trunk bottom-up, then replants a sapling where it stood. If the leaves give no sapling and you have none, the trunk is left standing. Reports the logs and saplings gained.",
+    parameters: obj({ x: { type: "integer" }, z: { type: "integer" } }),
+  },
+  {
+    name: "bank",
+    description: "Routine: walk to the main chest and store everything except a working kit (best pickaxe, best sword, bow, arrows, shield, food, torches, a bed, 16 cobblestone). keep names extra items to hold on to for the next job (e.g. [\"cobblestone\", \"oak_planks\"]). Do this before any risky work and whenever your pockets fill up: what is in the chest cannot be lost by dying.",
+    parameters: obj({ keep: { type: "array", items: { type: "string" } } }),
+  },
+  {
     name: "missions",
     description: "List every open mission with its progress as the game itself measures it, and your coins. Missions pay coins the moment their check passes; they can be done in any order. The next few are already shown in every observe.",
     parameters: obj({}),

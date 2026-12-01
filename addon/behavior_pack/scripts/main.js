@@ -16,6 +16,7 @@ import { ensurePlaces } from "./places.js";
 import { playerCommand, startPlayers } from "./players.js";
 import { sellPrice } from "./market.js";
 import { startSpawners } from "./spawners.js";
+import { startSeasons } from "./seasons.js";
 
 let queue = Promise.resolve();
 const seen = new Set();
@@ -72,6 +73,7 @@ startBotJobs();
 startWatch();
 startPlayers();
 startSpawners(sellPrice);
+startSeasons(() => getBot());
 
 world.afterEvents.worldLoad.subscribe(() => {
   loadBotName();

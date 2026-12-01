@@ -7,17 +7,21 @@ import {
   blockForItem, isLavaId, isLiquidId, isReplaceableId, isSource, isStandableId, isUnbreakable, isWaterId, miningPlan, plantRuleError,
 } from "./blocks.js";
 import {
-  addNews, approach, botCell, container, countItem, countWhere, diffText, eyePos, getBot, getBotName, getIsland, giveItem, holdItem,
+  addNews, approach, botCell, container, countItem, countLabel, countWhere, diffText, eyePos, getBot, getBotName, getIsland, giveItem, holdItem,
   holdSlot, inventoryText, inventoryTotals, isBot, listInventory, peekBot, REACH, removeWhere, saveInventory, setBotName, setBusy, takeNews, walkTo,
 } from "./bot.js";
 import { describeIngredients, fuelValue, getRecipe, matchesIngredient, recipeNames, smeltResult } from "./recipes.js";
 import { add, center, dist, fail, posStr, setProp, short, sleep, toPos, ActionError } from "./util.js";
 import { describePlayer } from "./watch.js";
 import { EXTRA_ACTIONS } from "./build.js";
+import { ROUTINE_ACTIONS } from "./routines.js";
 import { bump, coins, saveLedger } from "./ledger.js";
 import { evaluateMissions, missionsText, noteReached } from "./missions.js";
 import { marketNews, takeMail } from "./market.js";
 import { spawnerList } from "./spawners.js";
+import { grassFind, isWildGrass, registerCrop, seasonText } from "./seasons.js";
+import { cropByBlock } from "./farmconfig.js";
+import { labelOf } from "./labels.js";
 import { PLACE_DEFS, placeAt, placeDef } from "./places.js";
 
 /** Thrown when an action is risky enough that the human must approve it first. */
@@ -79,7 +83,7 @@ function touchesLiquid(bot, pos) {
   return undefined;
 }
 
-function saplingsAvailable(bot) {
+export function saplingsAvailable(bot) {
   if (countWhere(bot, (id) => short(id).endsWith("_sapling")) > 0) return true;
   const c = botCell(bot);
   for (let dx = -10; dx <= 10; dx++) {
@@ -169,7 +173,7 @@ async function emergencySapling(bot, args) {
 
 // ---------- observe ----------
 
-function describeBlock(block) {
+export function describeBlock(block) {
   const s = short(block.typeId);
   if (isLiquidId(block.typeId)) return (isWaterId(block.typeId) ? "water" : "lava") + (isSource(block) ? "(source)" : "(flowing)");
   if (["wheat", "carrots", "potatoes", "beetroot"].includes(s)) {
@@ -256,6 +260,8 @@ function observe(bot, args) {
   if (marks) lines.push(marks);
   lines.push(treeLine(bot));
   lines.push(safetyLine(bot));
+  lines.push(storesLine(bot));
+  lines.push(seasonText());
   lines.push(worldLine(bot));
   lines.push(missionLine(bot));
   const time = world.getTimeOfDay();
@@ -441,12 +447,20 @@ export async function mineOne(bot, pos, approved, stay = false) {
     bot.stopBreakingBlock();
     return `${posStr(pos)}: could not break ${short(typeBefore)} (still there after ${Math.round(limit / 20)}s)`;
   }
-  if (stay) await sleep(14); // drops within reach are picked up where we stand
+  if (stay) await sleep(3); // drops within reach are picked up where we stand, while the next block is already being mined
   else await collectDrops(bot, pos);
   let { gained } = diffText(before, inventoryTotals(bot));
   const now = short(typeAt(bot, pos));
   const leaves = short(typeBefore).endsWith("leaves");
   if (leaves) await saplingLuck(bot, pos, short(typeBefore));
+  // Wild grass gives the season's find, straight into the pockets.
+  if (isWildGrass(typeBefore)) {
+    const found = grassFind();
+    if (found) {
+      const overflow = container(bot).addItem(found);
+      if (overflow) bot.dimension.spawnItem(overflow, bot.location);
+    }
+  }
   ({ gained } = diffText(before, inventoryTotals(bot)));
   const note = gained.length ? `picked up ${gained.join(", ")}` : leaves ? "no drop picked up (most leaves drop nothing)" : plan.drops ? "the drop was NOT picked up (it fell away or is out of reach)" : `nothing dropped (${plan.note})`;
   return `${posStr(pos)}: broke ${short(typeBefore)}; ${note}${now !== "air" ? `; that spot is now ${now}` : ""}`;
@@ -516,6 +530,12 @@ export async function placeOne(bot, item, pos, approved) {
   }
   if (after === before) fail(`Placing ${item} at ${posStr(pos)} did not work (the spot is still ${short(before)}).`);
   if (item === "torch") bump("#bot", "torches");
+  if (cropByBlock(blockName)) registerCrop(pos); // so the seasons apply to it
+  if (item === "bed") {
+    const island = getIsland();
+    island.bed = pos;
+    setProp("skyai:island", island);
+  }
   return `${posStr(pos)}: placed, the block there is now ${describeBlock(blockAt(bot, pos))}`;
 }
 
@@ -539,7 +559,7 @@ async function place(bot, args) {
 // A simulated player has no inventory screen, so after walking up to the
 // chest and opening it, items are moved by the server script.
 
-async function openContainer(bot, pos) {
+export async function openContainer(bot, pos) {
   await approach(bot, pos);
   const block = blockAt(bot, pos);
   const inv = block.getComponent("minecraft:inventory")?.container;
@@ -554,7 +574,7 @@ async function openContainer(bot, pos) {
   return inv;
 }
 
-function closeContainer(bot) {
+export function closeContainer(bot) {
   try {
     bot.stopInteracting();
   } catch {
@@ -562,16 +582,16 @@ function closeContainer(bot) {
   }
 }
 
-function containerTotals(inv) {
+export function containerTotals(inv) {
   const totals = {};
   for (let i = 0; i < inv.size; i++) {
     const item = inv.getItem(i);
-    if (item) totals[short(item.typeId)] = (totals[short(item.typeId)] ?? 0) + item.amount;
+    if (item) totals[labelOf(item)] = (totals[labelOf(item)] ?? 0) + item.amount;
   }
   return totals;
 }
 
-function totalsText(totals) {
+export function totalsText(totals) {
   const entries = Object.entries(totals);
   return entries.length ? entries.map(([id, n]) => `${id} x${n}`).join(", ") : "empty";
 }
@@ -581,7 +601,7 @@ function moveItems(from, to, kind, want) {
   let left = want;
   for (let i = 0; i < from.size && left > 0; i++) {
     const item = from.getItem(i);
-    if (!item || (kind && short(item.typeId) !== kind)) continue;
+    if (!item || (kind && short(item.typeId) !== kind && labelOf(item) !== kind)) continue;
     const n = Math.min(left, item.amount);
     const moving = item.clone();
     moving.amount = n;
@@ -622,7 +642,7 @@ async function putInChest(bot, args) {
   const pos = toPos(args);
   if (typeof args.item !== "string") fail("put_in_chest needs an item name.");
   const kind = short(args.item);
-  const have = countItem(bot, kind);
+  const have = countLabel(bot, kind);
   if (have < 1) fail(`You have no ${kind}.`);
   const inv = await openContainer(bot, pos);
   const chestBefore = containerTotals(inv)[kind] ?? 0;
@@ -734,6 +754,7 @@ async function harvestGenerator(bot, args) {
       }
     }
   }
+  await sleep(14); // the last drops
   const got = countItem(bot, "cobblestone") - start;
   const lines = [`Broke the generator block ${broken} times; cobblestone in inventory went from ${start} to ${start + got} (+${got}, wanted ${want}).`];
   if (args.deposit !== false && got > 0) {
@@ -772,7 +793,7 @@ function rememberPlace(bot, args) {
 // ---------- using items ----------
 
 /** Use a held item on a block: hoe on dirt, bone meal on plants, and so on. */
-async function useItemOn(bot, args) {
+export async function useItemOn(bot, args) {
   if (typeof args.item !== "string") fail("use_item_on needs an item name.");
   const item = short(args.item);
   const pos = toPos(args);
@@ -1076,6 +1097,76 @@ async function eatIfHungry(bot) {
   }
 }
 
+// ---------- stores: what is banked and what is wearing out ----------
+
+/** One line on the main chest's contents, tool wear and pocket space, so no step is spent looking. */
+function storesLine(bot) {
+  const island = getIsland();
+  let chest = "main chest not in view";
+  try {
+    const inv = island?.chest ? bot.dimension.getBlock(island.chest)?.getComponent("minecraft:inventory")?.container : undefined;
+    if (inv) chest = `main chest holds ${totalsText(containerTotals(inv))}`;
+  } catch {
+    // out of loaded range
+  }
+  const c = container(bot);
+  let used = 0;
+  const wear = [];
+  for (let i = 0; i < c.size; i++) {
+    const item = c.getItem(i);
+    if (!item) continue;
+    used++;
+    const d = item.getComponent("minecraft:durability");
+    if (d && /_(pickaxe|sword|axe|hoe|shovel)$|^minecraft:(bow|shears|flint_and_steel)$/.test(item.typeId)) {
+      const left = d.maxDurability - d.damage;
+      wear.push(`${short(item.typeId)} ${left} uses left${left <= 15 ? " (NEARLY BROKEN: make the next one now)" : ""}`);
+    }
+  }
+  const notes = [];
+  if (used >= c.size - 4) notes.push(`POCKETS NEARLY FULL (${used}/${c.size} slots): use bank`);
+  if (!AUTO_FOOD.some((f) => countItem(bot, f) > 0)) notes.push("you carry no food");
+  // Hoarding check: stacks that are not part of a working kit.
+  let loose = 0;
+  for (let i = 0; i < c.size; i++) {
+    const item = c.getItem(i);
+    if (!item) continue;
+    const s = short(item.typeId);
+    if (/_(pickaxe|sword)$/.test(s) || AUTO_FOOD.includes(s) || ["bow", "arrow", "torch", "shield", "bed", "cobblestone"].includes(s)) continue;
+    loose++;
+  }
+  if (loose >= 6 && used < c.size - 4) notes.push(`you are carrying ${loose} kinds of things you are not using: bank them (a death loses all of it)`);
+  return `Stores: ${chest}. Tools: ${wear.join(", ") || "none"}. Pockets ${used}/${c.size} slots.${notes.length ? " " + notes.join("; ") + "." : ""}`;
+}
+
+/**
+ * Under water with no air to breathe: get out before anything else. A real
+ * player would swim up; the AI's player cannot swim, so it is lifted onto the
+ * nearest ground. (Assisted, like chests and crafting.) Returns a note, or "".
+ */
+function scrambleOut(bot) {
+  const c = botCell(bot);
+  if (!isWaterId(typeAt(bot, c)) || !isWaterId(typeAt(bot, add(c, 0, 1, 0)))) return "";
+  let best;
+  for (let dx = -3; dx <= 3; dx++) {
+    for (let dz = -3; dz <= 3; dz++) {
+      for (let dy = 0; dy <= 4; dy++) {
+        const p = add(c, dx, dy, dz);
+        if (!solidAt(bot, add(p, 0, -1, 0)) || solidAt(bot, p) || solidAt(bot, add(p, 0, 1, 0))) continue;
+        if (isLiquidId(typeAt(bot, p)) || isLiquidId(typeAt(bot, add(p, 0, 1, 0)))) continue;
+        if (touchesLiquid(bot, p) === "lava") continue;
+        if (!best || dist(p, c) < dist(best, c)) best = p;
+      }
+    }
+  }
+  if (!best) return "";
+  try {
+    bot.teleport({ x: best.x + 0.5, y: best.y, z: best.z + 0.5 });
+  } catch {
+    return "";
+  }
+  return `(You had fallen into deep water at ${posStr(c)} and scrambled out to ${posStr(best)}. Cover or fence that hole so it cannot happen again.)`;
+}
+
 // ---------- the wider world and missions, for observe ----------
 
 let treeCache = { at: -99999, value: undefined };
@@ -1282,6 +1373,16 @@ async function leaveShelter(bot) {
 
 /** Wait inside until morning, watching health. */
 async function waitForDay(bot) {
+  // With a bed, the night is over in seconds instead of minutes.
+  const bed = getIsland()?.bed;
+  if (bed && isNight() && short(typeAt(bot, bed)) === "bed") {
+    try {
+      return await EXTRA_ACTIONS.sleep_in_bed(bot, {});
+    } catch (e) {
+      if (!(e instanceof ActionError) || !bot.isValid || /Stopped by the player/.test(e.message)) throw e;
+      addNews(`Tried the bed first: ${e.message}`);
+    }
+  }
   let waited = 0;
   const healthBefore = attribute(bot, "minecraft:health");
   while (isNight() && waited < 2400) {
@@ -1307,7 +1408,21 @@ function safetyLine(bot) {
   let where = "no shelter built yet";
   if (shelter) where = insideShelter(bot, shelter) ? (shelter.door.every((p) => solidAt(bot, p)) ? "you are inside the closed shelter" : "you are inside the shelter with the doorway OPEN") : `shelter at ${posStr(shelter.inside)}, you are outside`;
   const sword = listInventory(bot).some((e) => /_sword$/.test(e.id));
-  return `Safety: ${phase}; ${where}; ${monsters} monsters within 24 blocks; ${sword ? "you have a sword" : "you have NO sword"}.`;
+  let armor = 0;
+  try {
+    const eq = bot.getComponent("minecraft:equippable");
+    for (const [, slot] of ARMOR_SLOTS) if (eq?.getEquipment(slot)) armor++;
+  } catch {
+    // unknown
+  }
+  let torches = 0;
+  const c = botCell(bot);
+  for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) for (let dy = -2; dy <= 3; dy++) if (short(typeAt(bot, add(c, dx, dy, dz))) === "torch") torches++;
+  const bed = getIsland()?.bed;
+  const hasBed = bed && short(typeAt(bot, bed)) === "bed";
+  // Fit to keep working outside after dark: armed, and either armored or on well-lit ground.
+  const fit = sword && (armor >= 2 || torches >= 2);
+  return `Safety: ${phase}; ${where}; ${monsters} monsters within 24 blocks; ${sword ? "you have a sword" : "you have NO sword"}; ${armor} armor pieces worn; ${torches} torches within 8 blocks; ${hasBed ? `bed at ${posStr(bed)} (wait_for_day or sleep_in_bed skips the night in seconds)` : "no bed"}. Night work: ${fit ? "FIT (armed and armored or lit: keep working, watch for monsters)" : "NOT fit yet (need a sword plus 2 armor pieces or 2 torches around you): work indoors or sleep"}.`;
 }
 
 const ACTIONS = {
@@ -1318,7 +1433,7 @@ const ACTIONS = {
 };
 
 // Actions that must not be delayed or padded by the reflexes.
-const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner"]);
+const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner", "bank"]);
 
 /**
  * Run one action. Always resolves to { ok, text } or, for risky actions,
@@ -1340,7 +1455,7 @@ export async function runAction(method, args) {
     getBot();
     return { ok: true, text: `Bot name: ${getBotName()}` };
   }
-  const handler = ACTIONS[method] ?? EXTRA_ACTIONS[method];
+  const handler = ACTIONS[method] ?? EXTRA_ACTIONS[method] ?? ROUTINE_ACTIONS[method];
   if (!handler) return { ok: false, text: `Unknown action "${method}".` };
   let bot;
   setBusy(true);
@@ -1360,6 +1475,8 @@ export async function runAction(method, args) {
   try {
     bot = getBot();
     const before = takeNews();
+    const out = scrambleOut(bot);
+    if (out) before.push(out);
     if (!NO_REFLEX.has(method)) {
       const ate = await eatIfHungry(bot);
       if (ate) before.push(ate);

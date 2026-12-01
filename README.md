@@ -129,6 +129,8 @@ npm start
 ## Run the test yourself
 
 ```bash
+node server/test-farming.mjs   # the seasonal farming rules on their own, no server needed (a second)
+npm run verify:chores      # real server: stores line, generator speed, tree felling, farm, seasons and seed mixes, banking, night with a bed (no AI cost, about 10 minutes)
 npm run verify:world       # real server: islands, market, missions, bridge, tower, wall, portal, armor, bow, bed (no AI cost, about 12 minutes)
 npm run verify:abilities   # real server: farming, buckets, smelting, eating, fighting, trees, shelter, night, away (no AI cost, about 5 minutes)
 node server/trial-auto.mjs 8   # watch it play by itself for 8 minutes with your AI model, in a throwaway world
@@ -200,6 +202,22 @@ At the Trading Post, tap the emerald block for a menu, or type:
 The AI buys, places, stacks, collects from and sells from its own spawners with one action. From the server console, `scriptevent skyai:coins <player name or #bot> <amount>` gives (or with a negative number takes) coins.
 
 **Solo.** The AI now plays as a player in its own right (`!solo off` returns to teammate mode). In solo it picks its own missions and projects, and the risky actions that used to ask for your yes are its own call: the game stops it once with what could be lost, and it has to repeat the action deliberately to go ahead. It still helps when you ask.
+
+**Seasons and Seed Mixes.** The year is four seasons of 7 Minecraft days (`!season` shows where it is). All the numbers are in `addon/behavior_pack/scripts/farmconfig.js`.
+
+- **Finding seeds.** Bone meal on a green grass block grows wild grass. Breaking it sometimes drops the current season's Seed Mix (a paper packet named "Spring Seed Mix" and so on), about 3 times in 10, 1 in 10 in winter, on top of the game's own occasional wheat seeds. Bones (skeletons, a skeleton spawner) craft into bone meal, 3 each.
+- **Planting a mix.** Use it on farmland: it is used up and becomes one random crop from its season's weighted pool. Spring: wheat, carrot, potato, beetroot. Summer: melon, wheat, carrot, pumpkin. Autumn: pumpkin, potato, beetroot, wheat. Winter: beetroot, potato.
+- **Harvesting.** A grown crop gives the crop and its own seeds, never a mix. Carrots and potatoes are their own seed, as in the game; a melon slice crafts into melon seeds and a pumpkin into pumpkin seeds.
+- **Growing by season.** Each crop grows well, normally, slowly or not at all depending on the season. A crop the season holds back stands still, even against bone meal, and carries on when its season returns. Nothing dies of the season.
+- **The AI's farming.** `farm tend` plants what suits the season, keeps the last two seeds of every established crop, plants at most two mixes a round, and keeps wrong-season seeds out of the ground. Mixes and spawners show under their own names in its inventory and in chests.
+
+Only crops the game already has are used. Tomatoes, corn or peppers would need new blocks, items and artwork in a resource pack that every phone downloads on joining; that is a separate piece of work.
+
+**Chores and stores.** `farm` lays out a farm (water hole, farmland, sowing) and tends it (harvest, replant, sow) in one call each; `chop_tree` fells a tree leaves-first and replants; `bank` puts everything but a working kit in the main chest. Every look-around carries a Stores line (what the chest holds, how many uses each tool has left, how full its pockets are), so it does not spend steps checking.
+
+**Night.** It no longer hides every night. The Safety line tells it whether it is fit to keep working after dark (a sword plus two armor pieces, or a sword on lit ground). With a bed placed, waiting for day sleeps and the night is over in seconds.
+
+**Speed and cost.** It moves straight on to the next task after one that got something done (it used to pause 20 seconds or more). The daily token cap is off; the daily dollar cap (`$2` by default) is what stops it.
 
 **Reflexes.** It eats by itself when hungry, puts on any better armor it is carrying, shoots what it cannot reach if it has a bow, and breaks off a fight it is losing to run for its shelter.
 

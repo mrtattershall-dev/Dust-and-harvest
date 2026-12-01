@@ -8,9 +8,10 @@ import { bump, coins, saveLedger } from "./ledger.js";
 import { atMarket, auctionBuy, auctionList, auctionText, buy, buyList, categories, listings, marketNews, rotation, sell, sellable, sellAll, sellList, sellPrice, takeMail } from "./market.js";
 import { evaluateMissions, missionsText, noteReached } from "./missions.js";
 import { PLACE_DEFS, placeAt, regrowOre } from "./places.js";
+import { seasonText } from "./seasons.js";
 import { getProp, short } from "./util.js";
 
-const COMMANDS = ["menu", "missions", "coins", "market", "prices", "shop", "places", "buy", "sell", "ah"];
+const COMMANDS = ["menu", "missions", "coins", "market", "prices", "shop", "places", "buy", "sell", "ah", "season"];
 
 const tell = (player, text) => {
   try {
@@ -47,6 +48,7 @@ export function playerCommand(player, message) {
       else if (command === "missions") tell(player, `Coins: ${coins(name)}. ${missionsText(evaluateMissions(player, name, false), 5)}`);
       else if (command === "coins") tell(player, `You have ${coins(name)} coins.`);
       else if (command === "places") tell(player, placesText(player));
+      else if (command === "season") tell(player, `§a${seasonText()} Bone meal on a grass block grows grass; break it for a Seed Mix; use the mix on farmland.`);
       else if (command === "market" || command === "prices" || command === "shop") {
         tell(player, `§e${marketNews()}`);
         tell(player, `Buy: ${buyList().map(priceTag).join(", ")}`);
@@ -92,7 +94,7 @@ export async function openMenu(player) {
     const here = atMarket(player.location);
     const form = new ActionFormData()
       .title("Skyblock")
-      .body(`Coins: ${coins(player.name)}\n${marketNews()}${here ? "" : "\nTrading works at the Trading Post."}`)
+      .body(`Coins: ${coins(player.name)}\n${seasonText()}\n${marketNews()}${here ? "" : "\nTrading works at the Trading Post."}`)
       .button("Shop")
       .button("Sell")
       .button("Auction house")

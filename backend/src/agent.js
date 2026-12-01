@@ -24,7 +24,7 @@ const HELP = [
   "!away on / !away off - keep playing while nobody is in the world",
   "!solo on / !solo off - solo: I play my own game and make my own risky calls; off: I ask you first",
   "!yes / !no - answer when I ask for permission",
-  "For you: !menu (tap menu), !missions, !coins, !market, !sell <item> or !sell all, !buy <item>, !ah (auction house), !places",
+  "For you: !menu (tap menu), !missions, !coins, !market, !sell <item> or !sell all, !buy <item>, !ah (auction house), !places, !season",
 ];
 
 export class Agent {
@@ -64,7 +64,7 @@ export class Agent {
     this.approval = null; // { question, resolve }
     this.lastAuto = 0;
     this.working = false;
-    setInterval(() => this.#idleTick(), 5000).unref();
+    setInterval(() => this.#idleTick(), 2000).unref();
   }
 
   // ---------- input ----------
@@ -273,7 +273,8 @@ export class Agent {
   #idleTick() {
     // After tasks that changed nothing in the world (blocked, waiting on the human), slow down instead of
     // paying to find out again every 20 seconds: 20s, 40s, ... up to 15 minutes.
-    const gap = Math.min(900000, 20000 * 2 ** Math.min(this.idleStreak, 6));
+    // Straight on to the next thing after a task that got something done; back off only when tasks keep changing nothing.
+    const gap = this.idleStreak === 0 ? 2000 : Math.min(300000, 15000 * 2 ** Math.min(this.idleStreak - 1, 5));
     if (this.working || this.tasks.length > 0 || !this.link.connected || Date.now() - this.lastAuto < gap) return;
     this.lastAuto = Date.now();
     this.link
@@ -566,7 +567,7 @@ export class Agent {
 }
 
 /** Actions that only look; a task made of these alone changed nothing. */
-const READ_ONLY = new Set(["observe", "look_in_chest", "wait", "wait_for_day", "move_to", "come_to_player", "go_to", "missions", "market"]);
+const READ_ONLY = new Set(["observe", "look_in_chest", "wait", "wait_for_day", "move_to", "come_to_player", "go_to", "missions", "market", "auction"]);
 
 
 const emptyMemory = () => ({ notes: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {} });
