@@ -153,7 +153,7 @@ try {
 
   await group("Building", async () => {
     await command(`give ${bot} cobblestone 8`);
-    const r = await act("place_block", { item: "cobblestone", positions: [[0, 64, -1], [1, 64, -1], [2, 64, -1], [3, 64, -1], [4, 64, -1], [5, 64, -1]] });
+    const r = await act("place_block", { item: "cobblestone", positions: [[6, 64, 0], [6, 64, 1], [6, 64, 2], [7, 64, 0], [7, 64, 1], [7, 64, 2]] });
     check("Six blocks placed in a row in one call", r.ok && (r.text.match(/placed, the block there is now cobblestone/g) ?? []).length === 6, r.text.split("\n").filter((l) => /FAILED/.test(l)).join(" ") || r.text);
   });
 
