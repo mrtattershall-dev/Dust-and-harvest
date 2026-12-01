@@ -189,11 +189,10 @@ export async function ensurePlaces() {
   }
   island = getIslandRecord() ?? island;
   // Worlds made before the generator had a lid get one now.
-  if (island.generator && !island.generatorLid) {
+  if (island.generator) {
     try {
+      // Checked on every start: it only fills cells that are still open air.
       const placed = coverGenerator(dim, island.generator);
-      island.generatorLid = true;
-      setProp("skyai:island", island);
       if (placed) console.warn(`[SkyAI] generator covered with a stone lid (${placed} blocks)`);
     } catch (e) {
       console.warn(`[SkyAI] generator lid failed: ${e}`);

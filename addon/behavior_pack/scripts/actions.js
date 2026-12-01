@@ -14,6 +14,7 @@ import { describeIngredients, fuelValue, getRecipe, matchesIngredient, recipeNam
 import { add, center, dist, fail, posStr, setProp, short, sleep, toPos, ActionError } from "./util.js";
 import { describePlayer } from "./watch.js";
 import { EXTRA_ACTIONS } from "./build.js";
+import { coverGenerator } from "./island.js";
 import { ROUTINE_ACTIONS } from "./routines.js";
 import { bump, coins, saveLedger } from "./ledger.js";
 import { evaluateMissions, missionsText, noteReached } from "./missions.js";
@@ -713,6 +714,8 @@ async function harvestGenerator(bot, args) {
   const want = Math.max(1, Math.min(128, Number(args.count) || 8));
   const cell = generator.cobble;
   if (!hasPickaxe(bot)) fail("You need a pickaxe to collect cobblestone (mining it by hand drops nothing). Look in the chest or craft one.");
+  // Keep the lid over the trench in place: it is what stops you and monsters ending up in the water or the lava.
+  coverGenerator(bot.dimension, generator);
 
   // Stand in the generator's mining spot if it has one.
   if (generator.stand) {
