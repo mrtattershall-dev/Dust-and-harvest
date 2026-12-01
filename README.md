@@ -129,6 +129,7 @@ npm start
 ## Run the test yourself
 
 ```bash
+npm run verify:world       # real server: islands, market, missions, bridge, tower, wall, portal, armor, bow, bed (no AI cost, about 12 minutes)
 npm run verify:abilities   # real server: farming, buckets, smelting, eating, fighting, trees, shelter, night, away (no AI cost, about 5 minutes)
 node server/trial-auto.mjs 8   # watch it play by itself for 8 minutes with your AI model, in a throwaway world
 npm run verify             # real server, real actions, scripted decisions, no AI cost (about 1 minute)
@@ -139,13 +140,72 @@ It uses a throwaway world and leaves yours alone. Stop `npm start` first.
 
 ## What the AI can and cannot do today
 
-Can: look around, walk, mine with the right tool, pick up drops, place blocks, plant saplings and seeds, use chests, craft, run the cobblestone harvesting routine, till soil, use bone meal, fill and pour buckets, smelt, eat, fight mobs, build a stone shelter in one call and seal itself inside for the night, hand you items, chat in its own voice, keep notes, lessons, projects and an adventure journal, and look things up in its Skyblock manual.
+Can: look around, walk, mine with the right tool, pick up drops, place blocks, plant saplings and seeds, use chests, craft, run the cobblestone harvesting routine, till soil, use bone meal, fill and pour buckets, smelt, eat (by itself when hungry), fight mobs with sword or bow, wear armor (by itself), build a stone shelter in one call and seal itself inside for the night, bridge to other islands, raise towers, houses, halls and walls from plans, light an area with torches, build and light a Nether portal, sleep in a bed, buy and sell at the Trading Post, work through missions, hand you items, chat in its own voice, keep notes, lessons, projects and an adventure journal, and look things up in its Skyblock manual.
 
-Cannot yet: fishing, breeding animals, trading, sleeping in a bed, lighting a Nether portal, voice, more than one AI player. It will say so if asked.
+Cannot yet: travel through the Nether portal, fishing, breeding animals, voice, more than one AI player. It will say so if asked.
+
+## The wider world: islands, missions, the market
+
+**Islands.** Besides the home island there are seven places, all at the same height, listed with coordinates in the AI's every look-around and by `!places` in chat:
+
+| Place | Where | What it is for |
+|---|---|---|
+| Trading Post | 22 blocks north, a stone bridge is already there | buying and selling |
+| Sand Island | 63 west | sand, cactus, obsidian, melon, pumpkin, sugar cane |
+| Forest Isle | 48 east | birch, spruce, flowers, seeds, bone meal |
+| Frost Isle | 52 south | snow, ice (water), carrots, potatoes |
+| Ore Rock | 58 north, past the post | coal, iron, copper, gold, redstone, lapis, a little diamond; the ore grows back |
+| Jungle Isle | 70 south-east | jungle tree, bamboo, melons, cocoa |
+| Mushroom Isle | 65 south-west | mycelium, mushrooms, bowls |
+
+They are islands built from each biome's blocks, not real biome regions (Bedrock scripts cannot change a biome). They are added to an existing world the first time the server starts with this version; nothing already built is replaced. Everyone has to bridge to them; the AI does it with one routine.
+
+**Missions.** 30 goals, from "plant two saplings" to "build a castle", each checked by the game from the world itself and paid in coins the moment it is true. The AI and each human have their own progress. A few (shelter, tower, hall, wall, portal, saplings) can only be earned by the AI, because the proof is what its building routines record.
+
+**The market.** Coins show on the right of the screen. The Trading Post has three parts:
+
+- **The shop.** A few staples are always there (torches, coal, bone meal, wheat seeds, oak saplings, dirt, iron ingots, arrows, a bed). The rarer goods (buckets, obsidian, bow, shield, other saplings, spawn eggs, diamonds and so on) are on a shelf of eight that changes every hour, with one of them 30% off.
+- **Selling.** The post pays a fixed price per lot, and every hour three goods are "in demand" and pay double. Chat announces each turnover.
+- **The auction house.** You and the AI list goods for each other at your own prices; the seller is paid when the other buys, even if they are away.
+
+At the Trading Post, tap the emerald block for a menu, or type:
+
+| Chat | What it does |
+|---|---|
+| `!menu` | tap menu: shop by category, sell, auction house, missions, islands (opens anywhere; trading itself only at the post) |
+| `!missions` | your next missions and coins |
+| `!market` | this hour's demand, shelf, sale and all prices |
+| `!sell cobblestone` | sell every full lot you carry (`!sell cobblestone 32` for an amount) |
+| `!sell all` | sell everything the post buys, keeping food, arrows, coal, ingots and diamonds |
+| `!ah` | the auction house; `!ah sell stone 64 20` lists 64 stone for 20 coins, `!ah buy 3` buys listing 3, `!ah take 3` takes yours back |
+| `!buy iron_ingot 3` | buy 3 lots |
+| `!places` | the islands and how far they are |
+
+**Spawners.** Spawners are loot machines, not mob cages. Buy one in the shop's Spawners page (`!buy skeleton_spawner`), place it like any block, and it makes its mob's drops by itself around the clock, up to six hours' worth, whether anyone is near or not. No mobs appear.
+
+- Tap it: collect the loot, sell it on the spot at the post's current prices, or collect the experience.
+- Tap it while holding another spawner of the same kind: it stacks (sneak to add the whole hand). A stack of 3 makes three times as much from one block.
+- Break it: the whole stack and its loot come back to you. Only the owner can open, stack or break one.
+
+| Spawner | Coins | One makes per hour |
+|---|---|---|
+| Chicken | 250 | 10 feathers, 8 chicken |
+| Zombie | 300 | 16 rotten flesh, 1 carrot, 1 potato |
+| Cow | 350 | 6 leather, 10 beef |
+| Skeleton | 400 | 12 bones, 12 arrows |
+| Spider | 400 | 12 string, 4 spider eyes |
+| Creeper | 600 | 12 gunpowder |
+| Iron Golem | 2500 | 6 iron ingots, 2 poppies |
+
+The AI buys, places, stacks, collects from and sells from its own spawners with one action. From the server console, `scriptevent skyai:coins <player name or #bot> <amount>` gives (or with a negative number takes) coins.
+
+**Solo.** The AI now plays as a player in its own right (`!solo off` returns to teammate mode). In solo it picks its own missions and projects, and the risky actions that used to ask for your yes are its own call: the game stops it once with what could be lost, and it has to repeat the action deliberately to go ahead. It still helps when you ask.
+
+**Reflexes.** It eats by itself when hungry, puts on any better armor it is carrying, shoots what it cannot reach if it has a bow, and breaks off a fight it is losing to run for its shelter.
 
 ## Playing by itself
 
-`!auto on` (or the switch on the web page) makes the AI keep playing whenever it has no instruction from you. It works down a goal list: wood, a stone stock, widening the island, light, a bridge to the sand island, water and a farm, food, more trees, a home, then the classic 50 challenges. Between tasks it keeps:
+`!auto on` (or the switch on the web page) makes the AI keep playing whenever it has no instruction from you. It works on the missions (see above) and on a project of its own, then the classic 50 challenges. Between tasks it keeps:
 
 - **notes** on which goals are done,
 - **lessons** it recorded after something failed (shown to it at the start of every later task),
@@ -158,7 +218,7 @@ By default it only plays, and only spends, while a human player is in the world.
 - a monster near you: its player shouts a warning in chat at once ("Mike, zombie behind you!") and, if it is not busy, fights it;
 - every observation carries a *Trees* line (logs standing, saplings planted and carried, with warnings) and a *Safety* line (day, dusk or night, shelter, monsters near, sword);
 - `build_shelter` builds a complete stone hut in one call; `take_shelter` walks in and closes the doorway; with you online and play-by-itself off, it is put in its shelter at dusk automatically;
-- cutting the last tree with no sapling, digging up a planted sapling, and the emergency sapling (only offered when there is no tree and no sapling anywhere) all need your yes.
+- cutting the last tree with no sapling, digging up a planted sapling, and the emergency sapling (only offered when there is no tree and no sapling anywhere) all need your yes in teammate mode; in solo mode they need its own deliberate second try.
 
 Its instructions add the judgement: saplings before anything else, bank valuables before risky work, what is worth a risk and what is not, a dusk-and-night routine.
 

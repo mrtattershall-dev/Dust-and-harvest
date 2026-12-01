@@ -1,5 +1,5 @@
 // A* pathfinding over block cells the bot can stand in.
-import { isStandableId, isPassableId, isLavaId } from "./blocks.js";
+import { isStandableId, isPassableId, isLavaId, isWaterId } from "./blocks.js";
 import { posKey } from "./util.js";
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -33,9 +33,14 @@ export function worldView(dimension) {
   // Never stand in a cell that touches lava.
   const nearLava = (x, y, z) =>
     lava(x, y - 1, z) || [0, 1].some((dy) => lava(x + 1, y + dy, z) || lava(x - 1, y + dy, z) || lava(x, y + dy, z + 1) || lava(x, y + dy, z - 1));
+  const water = (x, y, z) => {
+    const id = typeAt(x, y, z);
+    return id !== undefined && isWaterId(id);
+  };
   const standable = (x, y, z) => {
     const below = typeAt(x, y - 1, z);
-    return below !== undefined && isStandableId(below) && passable(x, y, z) && passable(x, y + 1, z) && !nearLava(x, y, z);
+    // Water over the head drowns a player who stops there (the generator's hole did exactly that).
+    return below !== undefined && isStandableId(below) && passable(x, y, z) && passable(x, y + 1, z) && !nearLava(x, y, z) && !(water(x, y, z) && water(x, y + 1, z));
   };
   return { typeAt, passable, standable };
 }

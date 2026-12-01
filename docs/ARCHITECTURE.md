@@ -54,6 +54,10 @@ Other differences from a human player: it uses the default skin, has no Microsof
 - `pathfind.js` plans walking routes: solid ground only, up 1, down at most 3, never next to lava.
 - `actions.js` implements each action and checks the result afterwards (inventory before and after, the block that is actually there). It also holds the safety checks that require the human's approval.
 - `net.js` polls the backend a few times a second for commands and posts back results and events.
+- `places.js` builds the other islands and the Trading Post (also into a world that existed before them) and regrows Ore Rock.
+- `ledger.js` keeps coins, counters, finished missions and places reached per player; `market.js` is the price list and the buy/sell rules; `missions.js` is the mission list, each with a check that reads the world.
+- `blueprints.js` holds the building plans; `build.js` carries them out with the AI's player (bridges, buildings, torches, the Nether portal, sleeping, trading).
+- `players.js` is the human side: `!menu` and the other chat commands, the tap menu, and the checks that pay a human's missions.
 
 **Backend** (`backend/`, Node.js on the host)
 - `game.js` queues commands for the add-on and matches results.
@@ -96,10 +100,21 @@ Every item below was a real failure seen on the real server and then fixed:
 
 - **Version coupling.** Simulated players and script HTTP are "Beta APIs". The server must match the phone's Minecraft version, and the add-on must name that version's API. `npm run setup -- --accept-eula --update` handles both, but Mojang can change beta APIs in any release, which may require code changes here.
 - **Not a network client.** See the table above. If Mojang removed simulated players, the fallback would be the protocol-client approach.
-- **Actions not built yet:** buckets, farming, smelting, fighting, eating. The model is told this and says so when asked.
-- **One AI player, one island, the overworld only.**
+- **The islands are themed, not real biomes.** Bedrock scripts cannot change a biome, so each island is made of that biome's blocks, plants and trees. Weather and mob spawning are those of the void world.
+- **The Nether portal can be built and lit, but the AI does not go through it.** Its player, pathfinding and respawn are all tied to the overworld.
+- **Buildings are limited to what a walking player can place.** Roofs are flat and at most 5 above the floor; only towers go high, because their stair rises with the walls.
+- **The human side of the market and missions (chat commands, the tap menu) cannot be exercised by the tests**, which have no human client. The same market and mission functions are tested through the AI's actions.
+- **One AI player, the overworld only.**
 - **Local models** must support tool calling, and small ones may plan poorly. Not tested here.
 - **One unexplained test failure.** Across 12 full runs of the milestone test on the real server, 11 passed every check. In one run the check "after the human said no, the block was left alone" failed and could not be reproduced; the test now prints what the AI saw when that check fails, so a repeat can be diagnosed.
+
+## Solo play, missions and the market
+
+- **Solo** (setting `solo`, on by default; `!solo off` in chat): the AI is a player in its own right. Its instructions tell it to set its own goals, and the safety checks that used to ask the human now come back to the model as "RISKY, not done" with what could be lost; only a second, deliberate call with `confirm: true` goes ahead. With solo off, the human is asked as before.
+- **Missions** are data plus a check function that reads the world: inventory and main chest, places stood on, buildings recorded by the build routines, sales, kills. The check runs after every AI action and every five seconds for humans; a pass pays coins at once. The model cannot mark a mission done.
+- **Coins** live in world data and are mirrored to a sidebar scoreboard. They are spent and earned only at the Trading Post, by the same functions for the AI and for humans.
+- **The market rotates by the clock, not by saved state:** the hour number seeds which eight shelf goods are on sale, which one is discounted and which three goods pay double, so a restart never changes the current hour's market. The auction house keeps its listings in world data; listed items are held out of the seller's inventory until bought or taken back. Only stackable goods can be listed, because an item rebuilt from its name would lose wear and enchantments.
+- **Reflexes in code:** the AI's player eats when hungry, puts on better armor, and runs for its shelter when a fight is being lost. These do not wait for the model.
 
 ## Roadmap toward autonomous progression
 

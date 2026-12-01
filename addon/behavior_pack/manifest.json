@@ -19,6 +19,7 @@
   "dependencies": [
     { "module_name": "@minecraft/server", "version": "SERVER_BETA_VERSION" },
     { "module_name": "@minecraft/server-gametest", "version": "1.0.0-beta" },
+    { "module_name": "@minecraft/server-ui", "version": "SERVER_UI_VERSION" },
     { "module_name": "@minecraft/server-net", "version": "1.0.0-beta" },
     { "module_name": "@minecraft/server-admin", "version": "1.0.0-beta" }
   ]

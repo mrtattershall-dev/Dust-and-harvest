@@ -70,6 +70,30 @@ for (const [material, ingredient] of [["wooden", "#planks"], ["stone", "#stone"]
   R[`${material}_sword`] = { out: 1, in: { [ingredient]: 2, stick: 1 }, table: true };
 }
 
+for (const [material, ingredient] of [["leather", "leather"], ["iron", "iron_ingot"], ["golden", "gold_ingot"], ["diamond", "diamond"]]) {
+  R[`${material}_helmet`] = { out: 1, in: { [ingredient]: 5 }, table: true };
+  R[`${material}_chestplate`] = { out: 1, in: { [ingredient]: 8 }, table: true };
+  R[`${material}_leggings`] = { out: 1, in: { [ingredient]: 7 }, table: true };
+  R[`${material}_boots`] = { out: 1, in: { [ingredient]: 4 }, table: true };
+}
+Object.assign(R, {
+  shield: { out: 1, in: { "#planks": 6, iron_ingot: 1 }, table: true },
+  stone_brick_slab: { out: 6, in: { stone_bricks: 3 }, table: true },
+  stone_brick_stairs: { out: 4, in: { stone_bricks: 6 }, table: true },
+  stone_brick_wall: { out: 6, in: { stone_bricks: 6 }, table: true },
+  iron_bars: { out: 16, in: { iron_ingot: 6 }, table: true },
+  iron_door: { out: 3, in: { iron_ingot: 6 }, table: true },
+  lantern: { out: 1, in: { iron_nugget: 8, torch: 1 }, table: true },
+  iron_nugget: { out: 9, in: { iron_ingot: 1 } },
+  bookshelf: { out: 1, in: { "#planks": 6, book: 3 }, table: true },
+  gold_ingot: { out: 9, in: { gold_block: 1 } },
+  golden_apple: { out: 1, in: { gold_ingot: 8, apple: 1 }, table: true },
+  cake: { out: 1, in: { milk_bucket: 3, sugar: 2, egg: 1, wheat: 3 }, table: true },
+  pumpkin_pie: { out: 1, in: { pumpkin: 1, sugar: 1, egg: 1 } },
+  cookie: { out: 8, in: { wheat: 2, cocoa_beans: 1 }, table: true },
+  smooth_stone_slab: { out: 6, in: { smooth_stone: 3 }, table: true },
+});
+
 for (const wood of WOODS) {
   const planks = `${wood}_planks`;
   R[planks] = { out: 4, in: { [`#${wood}_logs`]: 1 } };

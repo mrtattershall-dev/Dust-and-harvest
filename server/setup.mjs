@@ -76,6 +76,16 @@ async function betaApiVersion(serverVersion) {
   return match.split("-beta.")[0] + "-beta";
 }
 
+/** The menu (forms) API version for this server version, e.g. "2.4.0-beta". */
+async function uiApiVersion(serverVersion) {
+  const short = serverVersion.split(".").slice(0, 3).join(".");
+  const response = await fetch("https://registry.npmjs.org/@minecraft/server-ui");
+  const versions = Object.keys((await response.json()).versions);
+  const match = versions.find((v) => v.endsWith(`-beta.${short}-stable`));
+  if (!match) throw new Error(`Could not find the menu API version for Bedrock ${short}.`);
+  return match.split("-beta.")[0] + "-beta";
+}
+
 function setProperties(changes) {
   const file = path.join(BDS_DIR, "server.properties");
   let text = fs.readFileSync(file, "utf8");
@@ -155,7 +165,7 @@ const packDir = path.join(worldDir, "behavior_packs", "SkyAI");
 fs.rmSync(packDir, { recursive: true, force: true });
 copyDir(PACK_SOURCE, packDir);
 const manifestFile = path.join(packDir, "manifest.json");
-fs.writeFileSync(manifestFile, fs.readFileSync(manifestFile, "utf8").replace("SERVER_BETA_VERSION", apiVersion));
+fs.writeFileSync(manifestFile, fs.readFileSync(manifestFile, "utf8").replace("SERVER_BETA_VERSION", apiVersion).replace("SERVER_UI_VERSION", await uiApiVersion(version)));
 fs.writeFileSync(path.join(worldDir, "world_behavior_packs.json"), JSON.stringify([{ pack_id: PACK_UUID, version: [2, 0, 0] }], null, 2));
 
 // Let the add-on's scripts make HTTP requests, and tell it where the backend is.

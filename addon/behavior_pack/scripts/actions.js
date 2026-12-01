@@ -2,22 +2,28 @@
 // collecting, verifying) is done here in plain code; the AI model only decides
 // what to do. Every result is built from what actually happened in the world
 // (inventory and block checks after the action), not from what was intended.
-import { world, BlockPermutation, Direction, ItemStack } from "@minecraft/server";
+import { system, world, BlockPermutation, Direction, EquipmentSlot, ItemStack } from "@minecraft/server";
 import {
   blockForItem, isLavaId, isLiquidId, isReplaceableId, isSource, isStandableId, isUnbreakable, isWaterId, miningPlan, plantRuleError,
 } from "./blocks.js";
 import {
   addNews, approach, botCell, container, countItem, countWhere, diffText, eyePos, getBot, getBotName, getIsland, giveItem, holdItem,
-  holdSlot, inventoryText, inventoryTotals, isBot, listInventory, REACH, removeWhere, saveInventory, setBotName, setBusy, takeNews, walkTo,
+  holdSlot, inventoryText, inventoryTotals, isBot, listInventory, peekBot, REACH, removeWhere, saveInventory, setBotName, setBusy, takeNews, walkTo,
 } from "./bot.js";
 import { describeIngredients, fuelValue, getRecipe, matchesIngredient, recipeNames, smeltResult } from "./recipes.js";
 import { add, center, dist, fail, posStr, setProp, short, sleep, toPos, ActionError } from "./util.js";
 import { describePlayer } from "./watch.js";
+import { EXTRA_ACTIONS } from "./build.js";
+import { bump, coins, saveLedger } from "./ledger.js";
+import { evaluateMissions, missionsText, noteReached } from "./missions.js";
+import { marketNews, takeMail } from "./market.js";
+import { spawnerList } from "./spawners.js";
+import { PLACE_DEFS, placeAt, placeDef } from "./places.js";
 
 /** Thrown when an action is risky enough that the human must approve it first. */
 export class ApprovalNeeded extends Error {}
 
-function blockAt(bot, pos) {
+export function blockAt(bot, pos) {
   let block;
   try {
     block = bot.dimension.getBlock(pos);
@@ -28,7 +34,7 @@ function blockAt(bot, pos) {
   return block;
 }
 
-function typeAt(bot, pos) {
+export function typeAt(bot, pos) {
   try {
     return bot.dimension.getBlock(pos)?.typeId ?? "minecraft:air";
   } catch {
@@ -105,7 +111,7 @@ function checkMineRisk(bot, pos, typeId, approved) {
 // ---------- trees: the one resource that cannot be allowed to run out ----------
 
 /** Count log blocks and planted saplings around the home island, and saplings carried. */
-function treeStatus(bot) {
+export function treeStatus(bot) {
   const home = getIsland()?.origin ?? botCell(bot);
   let logs = 0;
   let planted = 0;
@@ -215,6 +221,9 @@ function landmarksText() {
   if (island.generator) {
     parts.push(`cobblestone generator: the cobblestone forms at ${posStr(island.generator.cobble)}${island.generator.stand ? `, mine it standing at ${posStr(island.generator.stand)}` : ""} (water source ${posStr(island.generator.water)}, lava source ${posStr(island.generator.lava)} - never break the blocks around them)`);
   }
+  if (island.shelter) parts.push(`shelter ${posStr(island.shelter.inside)}`);
+  for (const [name, b] of Object.entries(island.builds ?? {})) parts.push(`${name} (${b.kind}${b.done ? "" : ", unfinished"}) corner ${posStr(b.origin)}`);
+  if (island.portal) parts.push(`Nether portal ${posStr(island.portal.origin)}${island.portal.lit ? "" : " (not lit)"}`);
   for (const [name, p] of Object.entries(island.marks ?? {})) parts.push(`${name} ${posStr(p)}`);
   return `Known places: ${parts.join("; ")}.`;
 }
@@ -247,6 +256,8 @@ function observe(bot, args) {
   if (marks) lines.push(marks);
   lines.push(treeLine(bot));
   lines.push(safetyLine(bot));
+  lines.push(worldLine(bot));
+  lines.push(missionLine(bot));
   const time = world.getTimeOfDay();
   lines.push(`Standing on: ${short(typeAt(bot, add(c, 0, -1, 0)))}. Game time ${time} (0 sunrise, 12000 sunset).`);
   lines.push(`Blocks within ${radius} (x east, y up, z south). Everything not listed is air/void:`);
@@ -381,7 +392,7 @@ async function collectDrops(bot, pos) {
   }
 }
 
-async function mineOne(bot, pos, approved, stay = false) {
+export async function mineOne(bot, pos, approved, stay = false) {
   const block = blockAt(bot, pos);
   if (block.isAir) return `${posStr(pos)}: already empty`;
   if (isLiquidId(block.typeId)) return `${posStr(pos)}: is ${describeBlock(block)}; liquids cannot be mined`;
@@ -457,7 +468,7 @@ async function mine(bot, args) {
 
 // ---------- place ----------
 
-async function placeOne(bot, item, pos, approved) {
+export async function placeOne(bot, item, pos, approved) {
   if (countItem(bot, item) < 1) fail(`You have no ${item}.`);
   if (item === "lava_bucket" && !approved) throw new ApprovalNeeded(`pour our lava at ${posStr(pos)}. If it touches water the wrong way it turns to obsidian and is lost`);
   const target = blockAt(bot, pos);
@@ -504,6 +515,7 @@ async function placeOne(bot, item, pos, approved) {
     after = typeAt(bot, pos);
   }
   if (after === before) fail(`Placing ${item} at ${posStr(pos)} did not work (the spot is still ${short(before)}).`);
+  if (item === "torch") bump("#bot", "torches");
   return `${posStr(pos)}: placed, the block there is now ${describeBlock(blockAt(bot, pos))}`;
 }
 
@@ -626,7 +638,7 @@ async function putInChest(bot, args) {
 // by this script: ingredients are removed and the result added, and the
 // crafting-table requirement is enforced.
 
-function nearbyBlock(bot, name) {
+export function nearbyBlock(bot, name) {
   const c = botCell(bot);
   for (let dx = -4; dx <= 4; dx++) {
     for (let dy = -3; dy <= 3; dy++) {
@@ -874,42 +886,233 @@ async function smelt(bot, args) {
 
 // ---------- fighting ----------
 
+const isMonster = (entity) => {
+  try {
+    return entity.matches({ families: ["monster"] });
+  } catch {
+    return false;
+  }
+};
+
+/** Distance from the eyes in `cell` to the nearest part of a mob's body (not to its feet). */
+function reachTo(cell, location) {
+  const eye = eyePos(cell);
+  return dist(eye, { x: location.x, y: Math.min(Math.max(eye.y, location.y), location.y + 1.8), z: location.z });
+}
+
+/** Loose one arrow at a target. Returns true if an arrow left the inventory. */
+async function shootArrow(bot, target) {
+  const before = countItem(bot, "arrow");
+  const slot = holdItem(bot, "bow");
+  bot.lookAtEntity(target);
+  await sleep(2);
+  bot.useItemInSlot(slot);
+  await sleep(22);
+  if (target.isValid) bot.lookAtEntity(target);
+  await sleep(2);
+  bot.stopUsingItem();
+  await sleep(12);
+  return countItem(bot, "arrow") < before;
+}
+
 async function attack(bot, args) {
   const target = world.getEntity(String(args.id));
   if (!target || !target.isValid) fail("No such entity (it may have died or moved away). Use observe to list entities.");
   if (target.typeId === "minecraft:player" || target.typeId === "minecraft:item") fail("You cannot attack that.");
-  const swords = listInventory(bot).filter((e) => /_sword$/.test(e.id));
-  if (swords.length) holdSlot(bot, swords[0].slot);
+  const monster = isMonster(target);
   const name = short(target.typeId);
   const hits = Math.max(1, Math.min(15, Number(args.hits) || 8));
+  const healthAtStart = attribute(bot, "minecraft:health") ?? 20;
+  const takeSword = () => {
+    const swords = listInventory(bot).filter((e) => /_sword$/.test(e.id)).sort((x, y) => swordRank(y.id) - swordRank(x.id));
+    if (swords.length) holdSlot(bot, swords[0].slot);
+  };
+  const killed = async (how) => {
+    if (monster) bump("#bot", "kills");
+    const before = inventoryTotals(bot);
+    await sleep(20);
+    const { gained } = diffText(before, inventoryTotals(bot));
+    return `Killed the ${name} ${how}.${gained.length ? " Picked up " + gained.join(", ") + "." : ""}`;
+  };
+  takeSword();
   let done = 0;
+  let shots = 0;
+  let misses = 0;
   for (let i = 0; i < hits && target.isValid; i++) {
+    // Losing the fight: stop while there is still health to get away with.
+    const health = attribute(bot, "minecraft:health") ?? 20;
+    if (monster && health <= 7 && health < healthAtStart) return `RETREAT: your health is ${health}/20 and the ${name} is still alive after ${done + shots} hits. Get away now: take_shelter, eat, heal, then come back.`;
     const t = target.location;
     const cell = { x: Math.floor(t.x), y: Math.floor(t.y), z: Math.floor(t.z) };
-    if (dist(eyePos(botCell(bot)), t) > 3) {
+    if (reachTo(botCell(bot), t) > 3) {
       try {
-        await walkTo(bot, (c) => dist(eyePos(c), t) <= 2.8, cell, `Cannot get close enough to the ${name}.`);
+        await walkTo(bot, (c) => reachTo(c, t) <= 2.9, cell, `Cannot get close enough to the ${name}.`);
       } catch (e) {
         if (!(e instanceof ActionError) || !bot.isValid) throw e;
-        // A hit knocks the target back; on an island that often means over the edge.
-        if (done === 0) throw e;
+        if (!target.isValid) break;
+        // Out of reach on foot: use the bow if there is one.
+        if (countItem(bot, "bow") > 0 && countItem(bot, "arrow") > 0) {
+          if (await shootArrow(bot, target)) shots++;
+          continue;
+        }
+        if (done === 0 && shots === 0) fail(`Cannot get close enough to the ${name} at ${posStr(cell)}, and you have no bow and arrows to shoot it. If it sits in a hole or in water, stand on the block beside the hole and try again, or wall it off and leave it.`);
         await sleep(30);
         if (!target.isValid) break;
         return `Hit the ${name} ${done} times; it is now out of reach at ${posStr(cell)} (knocked back or over the edge) and still alive.`;
       }
+      takeSword();
     }
     if (!target.isValid) break;
     bot.lookAtEntity(target);
     await sleep(2);
-    bot.attackEntity(target);
-    done++;
+    let landed = true;
+    try {
+      landed = bot.attackEntity(target) !== false;
+    } catch {
+      landed = false;
+    }
+    if (landed) {
+      done++;
+      misses = 0;
+    } else if (++misses >= 4) {
+      return `Swung at the ${name} but could not land a hit from here (${done} landed earlier). Move to a spot level with it, or use a bow.`;
+    }
     await sleep(12);
   }
-  if (target.isValid) return `Hit the ${name} ${done} times; it is still alive.`;
-  const before = inventoryTotals(bot);
-  await sleep(20);
-  const { gained } = diffText(before, inventoryTotals(bot));
-  return `Killed the ${name} after ${done} hits.${gained.length ? " Picked up " + gained.join(", ") + "." : ""}`;
+  if (!target.isValid) return killed(shots ? `with ${done} hits and ${shots} arrows` : `after ${done} hits`);
+  return `Hit the ${name} ${done} times${shots ? ` and shot ${shots} arrows` : ""}; it is still alive.`;
+}
+
+const SWORD_RANK = { wooden: 1, golden: 1, stone: 2, iron: 3, diamond: 4, netherite: 5 };
+const swordRank = (id) => SWORD_RANK[short(id).replace(/_sword$/, "")] ?? 0;
+
+// ---------- reflexes: things a player does without thinking ----------
+
+const ARMOR_RANK = { leather: 1, golden: 2, chainmail: 3, turtle: 3, iron: 4, diamond: 5, netherite: 6 };
+const ARMOR_SLOTS = [["helmet", EquipmentSlot.Head], ["chestplate", EquipmentSlot.Chest], ["leggings", EquipmentSlot.Legs], ["boots", EquipmentSlot.Feet]];
+const armorRank = (id) => ARMOR_RANK[short(id).split("_")[0]] ?? 0;
+
+/** Put on any armor in the inventory that is better than what is worn, and a shield in the off hand. */
+function wearBestArmor(bot) {
+  const worn = [];
+  let eq;
+  try {
+    eq = bot.getComponent("minecraft:equippable");
+  } catch {
+    eq = undefined;
+  }
+  if (!eq) return worn;
+  const c = container(bot);
+  const tryWear = (slot, wanted, better) => {
+    for (let i = 0; i < c.size; i++) {
+      const item = c.getItem(i);
+      if (!item || !wanted(short(item.typeId))) continue;
+      let current;
+      try {
+        current = eq.getEquipment(slot);
+      } catch {
+        return;
+      }
+      if (current && !better(item.typeId, current.typeId)) continue;
+      try {
+        if (!eq.setEquipment(slot, item)) continue;
+      } catch {
+        continue;
+      }
+      c.setItem(i, current);
+      worn.push(short(item.typeId));
+    }
+  };
+  for (const [piece, slot] of ARMOR_SLOTS) tryWear(slot, (id) => id.endsWith("_" + piece), (mine, old) => armorRank(mine) > armorRank(old));
+  tryWear(EquipmentSlot.Offhand, (id) => id === "shield", () => false);
+  return worn;
+}
+
+function armorText(bot) {
+  try {
+    const eq = bot.getComponent("minecraft:equippable");
+    const parts = [];
+    for (const [, slot] of ARMOR_SLOTS) {
+      const item = eq?.getEquipment(slot);
+      if (item) parts.push(short(item.typeId));
+    }
+    if (eq?.getEquipment(EquipmentSlot.Offhand)) parts.push(short(eq.getEquipment(EquipmentSlot.Offhand).typeId));
+    return parts.length ? parts.join(", ") : "none";
+  } catch {
+    return "none";
+  }
+}
+
+// Best first. The last three are also things to plant, so one of each is always kept.
+const AUTO_FOOD = ["cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken", "mushroom_stew", "bread", "baked_potato", "apple", "sweet_berries", "carrot", "melon_slice", "potato"];
+const KEEP_ONE = new Set(["carrot", "melon_slice", "potato"]);
+
+/** Eat without being told when hungry. Returns a note for the AI, or "". */
+async function eatIfHungry(bot) {
+  const hunger = attribute(bot, "minecraft:player.hunger");
+  if (hunger === undefined || hunger > 12) return "";
+  const food = AUTO_FOOD.find((f) => countItem(bot, f) > (KEEP_ONE.has(f) ? 1 : 0));
+  if (!food) return "";
+  try {
+    const text = await eat(bot, { item: food });
+    return `(You were hungry, so you ate first. ${text})`;
+  } catch (e) {
+    if (!(e instanceof ActionError)) throw e;
+    return "";
+  }
+}
+
+// ---------- the wider world and missions, for observe ----------
+
+let treeCache = { at: -99999, value: undefined };
+function cachedTrees(bot) {
+  if (system.currentTick - treeCache.at > 400) treeCache = { at: system.currentTick, value: treeStatus(bot) };
+  return treeCache.value;
+}
+
+function checkMissions(bot) {
+  const here = botCell(bot);
+  const news = [];
+  const place = placeAt(here);
+  const title = noteReached("#bot", place);
+  if (title) news.push(`You reached ${title} for the first time: ${placeDef(place.id)?.what ?? ""}.`);
+  const result = evaluateMissions(bot, "#bot", true, { trees: cachedTrees(bot) });
+  for (const line of result.completed) news.push(`MISSION COMPLETE: ${line}.`);
+  for (const note of takeMail("#bot")) news.push(`AUCTION: your ${note}`);
+  saveLedger();
+  return { news, result };
+}
+
+function missionLine(bot) {
+  try {
+    const { result } = checkMissions(bot);
+    return `Coins: ${coins("#bot")}. Market: ${marketNews()}\n${missionsText(result, 4)}`;
+  } catch (e) {
+    return `Missions: unavailable (${e}).`;
+  }
+}
+
+function worldLine(bot) {
+  const island = getIsland();
+  const here = botCell(bot);
+  const parts = [];
+  for (const def of PLACE_DEFS) {
+    const p = island?.places?.[def.id];
+    if (!p) continue;
+    const bridge = island.bridges?.[def.id];
+    parts.push(`${def.title} [${def.id}] at ${posStr({ x: p.x, y: p.y, z: p.z })}, ${Math.round(Math.hypot(p.x - here.x, p.z - here.z))} blocks away${bridge ? " (bridge started)" : ""}`);
+  }
+  const spawners = spawnerList("#bot").map((sp) => {
+    const ready = Object.values(sp.loot ?? {}).reduce((n, v) => n + Math.floor(v), 0);
+    return `${sp.kind} x${sp.n} at (${sp.key}) holding ${ready} items`;
+  });
+  return `Other islands (floor y=${island?.origin?.y ?? 64}; go_to walks there once a bridge exists, build_bridge makes one): ${parts.join("; ") || "none yet"}. Armor worn: ${armorText(bot)}. Your spawners: ${spawners.join("; ") || "none"}.`;
+}
+
+function missions(bot) {
+  const { result } = checkMissions(bot);
+  const lines = result.open.map((m) => `- ${m.title} [${m.progress}] ${m.how} Reward ${m.coins} coins.`);
+  return `Coins: ${coins("#bot")}. Missions finished ${result.done}/${result.total}. They can be done in any order; the reward is paid by the game the moment the check passes.\n${lines.join("\n") || "All missions are done."}`;
 }
 
 // ---------- shelter: a routine in code, because a model placing 70 blocks one by one gets it wrong ----------
@@ -918,7 +1121,7 @@ const isNight = () => {
   const t = world.getTimeOfDay();
   return t >= 12500 && t < 23500;
 };
-const solidAt = (bot, pos) => {
+export const solidAt = (bot, pos) => {
   const id = typeAt(bot, pos);
   return short(id) !== "air" && !isLiquidId(id) && !isReplaceableId(id);
 };
@@ -1097,29 +1300,58 @@ const ACTIONS = {
   observe, move_to: moveTo, come_to_player: comeToPlayer, mine_block: mine, place_block: place, look_in_chest: lookInChest,
   take_from_chest: takeFromChest, put_in_chest: putInChest, craft, harvest_generator: harvestGenerator, wait, say,
   remember_place: rememberPlace, give_to_player: giveToPlayer, emergency_sapling: emergencySapling,
-  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack,
+  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack, missions,
 };
+
+// Actions that must not be delayed or padded by the reflexes.
+const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner"]);
 
 /**
  * Run one action. Always resolves to { ok, text } or, for risky actions,
  * { ok: false, needsApproval: "what the bot wants to do" }.
  */
 export async function runAction(method, args) {
-  if (method === "ping") return { ok: true, text: "pong", island: getIsland() ?? null, night: isNight(), players: world.getAllPlayers().filter((p) => !isBot(p)).map((p) => p.name) };
+  if (method === "ping") {
+    let extra = {};
+    try {
+      const b = peekBot();
+      if (b) extra = { coins: coins("#bot"), missions: missionsText(evaluateMissions(b, "#bot", true, { trees: cachedTrees(b) }), 5) };
+    } catch {
+      // only for the web page
+    }
+    return { ok: true, text: "pong", island: getIsland() ?? null, night: isNight(), players: world.getAllPlayers().filter((p) => !isBot(p)).map((p) => p.name), ...extra };
+  }
   if (method === "config") {
     if (args.name) setBotName(args.name);
     getBot();
     return { ok: true, text: `Bot name: ${getBotName()}` };
   }
-  const handler = ACTIONS[method];
+  const handler = ACTIONS[method] ?? EXTRA_ACTIONS[method];
   if (!handler) return { ok: false, text: `Unknown action "${method}".` };
   let bot;
   setBusy(true);
+  /** What happened around the action itself: armor put on, a meal, places reached, missions finished. */
+  const aside = () => {
+    const lines = [];
+    try {
+      const b = getBot();
+      const worn = wearBestArmor(b);
+      if (worn.length) lines.push(`(You put on: ${worn.join(", ")}.)`);
+      lines.push(...checkMissions(b).news);
+    } catch {
+      // dead, or no island yet
+    }
+    return lines;
+  };
   try {
     bot = getBot();
     const before = takeNews();
+    if (!NO_REFLEX.has(method)) {
+      const ate = await eatIfHungry(bot);
+      if (ate) before.push(ate);
+    }
     const text = await handler(bot, args ?? {});
-    const news = before.concat(takeNews());
+    const news = before.concat(takeNews(), method === "observe" || method === "missions" ? [] : aside());
     saveInventory();
     const tail = method === "observe" || method === "say" ? "" : "\n" + statusLine(getBot());
     return { ok: true, text: (news.length ? news.join("\n") + "\n" : "") + text + tail };
@@ -1130,7 +1362,7 @@ export async function runAction(method, args) {
       // ignore
     }
     if (e instanceof ApprovalNeeded) return { ok: false, needsApproval: e.message, text: "" };
-    const news = takeNews();
+    const news = takeNews().concat(aside());
     const prefix = news.length ? news.join("\n") + "\n" : "";
     let tail = "";
     try {

@@ -14,6 +14,8 @@ const positions = {
 import { manualTopics } from "./manual.js";
 
 const obj = (properties, required = []) => ({ type: "object", properties, required });
+const confirm = { type: "boolean", description: "Only when you play solo and the game answered that this exact action is RISKY: send the same call again with confirm true to go ahead on your own judgment." };
+const PLACES = "market (Trading Post), sand, forest, frost, mine (Ore Rock), jungle, mushroom";
 
 export const TOOLS = [
   {
@@ -34,12 +36,12 @@ export const TOOLS = [
   {
     name: "mine_block",
     description: "Break one or more blocks with your best tool and pick up the drops. Walks into reach first. Takes real time. Stone-type blocks drop nothing without a pickaxe. The result says what was actually picked up; drops can be lost over the edge. Risky blocks (touching water or lava, or a log when there is no sapling) are sent to the human for approval automatically.",
-    parameters: obj({ ...xyz, positions }),
+    parameters: obj({ ...xyz, positions, confirm }),
   },
   {
     name: "place_block",
     description: "Place a block item from your inventory at one or more empty positions. Each position must touch an existing solid block (extend sideways from an edge to build a bridge). Also plants saplings on dirt or grass. The result says what block is actually there afterwards.",
-    parameters: obj({ item: { type: "string", description: "Item name without namespace, e.g. cobblestone, dirt, oak_sapling, crafting_table" }, ...xyz, positions }, ["item"]),
+    parameters: obj({ item: { type: "string", description: "Item name without namespace, e.g. cobblestone, dirt, oak_sapling, crafting_table" }, ...xyz, positions, confirm }, ["item"]),
   },
   {
     name: "look_in_chest",
@@ -69,12 +71,12 @@ export const TOOLS = [
   {
     name: "use_item_on",
     description: "Use an item from your inventory on a block: a hoe on dirt or grass makes farmland; bone_meal on a crop, sapling or grass makes it grow. The result says what actually changed. To plant seeds or pour a bucket use place_block instead.",
-    parameters: obj({ item: { type: "string", description: "e.g. wooden_hoe, bone_meal" }, ...xyz }, ["item", "x", "y", "z"]),
+    parameters: obj({ item: { type: "string", description: "e.g. wooden_hoe, bone_meal" }, ...xyz, confirm }, ["item", "x", "y", "z"]),
   },
   {
     name: "fill_bucket",
     description: "Scoop a water or lava SOURCE block into an empty bucket from your inventory. Picking up lava needs the human's approval. To pour a bucket out, use place_block with item water_bucket or lava_bucket at the empty position.",
-    parameters: obj(xyz, ["x", "y", "z"]),
+    parameters: obj({ ...xyz, confirm }, ["x", "y", "z"]),
   },
   {
     name: "eat",
@@ -88,7 +90,7 @@ export const TOOLS = [
   },
   {
     name: "attack",
-    description: "Fight a mob: walk up to it and hit it (with a sword if you have one) until it dies or the hits run out. Take the id from the Entities line of observe. Picks up what it drops.",
+    description: "Fight a mob: walk up to it and hit it with your best sword until it dies or the hits run out. If it cannot be reached on foot and you carry a bow and arrows, it is shot instead. Stops with RETREAT when your health gets low. Take the id from the Entities line of observe. Picks up what it drops.",
     parameters: obj({ id: { type: "string", description: "Entity id from observe, e.g. -8589934585" }, hits: { type: "integer", description: "Default 8, max 15" } }, ["id"]),
   },
   {
@@ -150,8 +152,77 @@ export const TOOLS = [
   },
   {
     name: "emergency_sapling",
-    description: "Last resort when wood is impossible: gives 2 oak saplings, but ONLY if the game confirms there is no log standing, no sapling planted, none in your inventory, none in the main chest and none lying on the ground, and only after the human says yes (it asks them for you). Plant both at once.",
+    description: "Last resort when wood is impossible: gives 2 oak saplings, but ONLY if the game confirms there is no log standing, no sapling planted, none in your inventory, none in the main chest and none lying on the ground. Plant both at once.",
+    parameters: obj({ confirm }),
+  },
+  {
+    name: "missions",
+    description: "List every open mission with its progress as the game itself measures it, and your coins. Missions pay coins the moment their check passes; they can be done in any order. The next few are already shown in every observe.",
     parameters: obj({}),
+  },
+  {
+    name: "go_to",
+    description: `Walk to another island by name: ${PLACES}. Works once there is a bridge (the Trading Post has one from the start). Reports what the island offers.`,
+    parameters: obj({ place: { type: "string" } }, ["place"]),
+  },
+  {
+    name: "build_bridge",
+    description: `Routine: build a flat bridge from where you stand toward another island (${PLACES}) or toward x,z. One call places as many blocks as you carry (and time allows) and says how many cells are left; call it again with the same target from anywhere to carry on along the same line. Stand on the edge nearest the target, on the same floor level as it (all islands are at the home island's floor level). Bank valuables first: you work over the void.`,
+    parameters: obj({ place: { type: "string", description: "Island name, or omit and give x and z" }, x: { type: "integer" }, z: { type: "integer" }, width: { type: "integer", description: "1 (default) or 2" }, item: { type: "string", description: "Default cobblestone" } }),
+  },
+  {
+    name: "build_structure",
+    description: "Routine: build a whole building from a plan, block by block with your own hands. kind: 'tower' (5x5, a stair winds up inside to a battlemented top; height 6-24 wall layers, default 10, about 21 blocks per layer), 'house' (default 7x7, walls 3 high, door, windows, flat roof, about 170 blocks), 'hall' (default 9x13, walls 4 high, pillars, wide doorway, about 410 blocks), 'wall' (a ring around a rectangle: height 1 is a rim that stops you and your drops falling off, 3 adds battlements and a gate against monsters), 'platform' (flat floor). x,y,z = the corner with the LOWEST x and z, y = the floor level you walk on. It lays missing floor, so it may stand over open air as long as it touches ground. Windows are glazed if you carry glass. The door is put on a side that has ground outside. The first call records the building under `name`; when it stops (out of blocks, out of time) call again with just the name to carry on. Bring the blocks first: harvest_generator with deposit false.",
+    parameters: obj({
+      kind: { type: "string", enum: ["tower", "house", "hall", "wall", "platform"] },
+      name: { type: "string", description: "Your name for the building. Use the same name to carry on with it." },
+      ...xyz,
+      width: { type: "integer", description: "Size along x (house, hall, wall, platform)" },
+      length: { type: "integer", description: "Size along z" },
+      height: { type: "integer", description: "Wall layers" },
+      door: { type: "string", enum: ["north", "south", "west", "east"], description: "Side for the door or gate (north = low z, west = low x). Default: the nearest side with ground outside." },
+      item: { type: "string", description: "Building block, default cobblestone. stone_bricks look grander." },
+    }),
+  },
+  {
+    name: "light_area",
+    description: "Routine: place torches from your inventory on a grid over the ground around you, skipping spots that are already lit. Lit ground spawns no monsters. radius 3-16, default 8.",
+    parameters: obj({ radius: { type: "integer" } }),
+  },
+  {
+    name: "build_portal",
+    description: "Routine: build a Nether portal frame (4 wide along x, 5 tall) standing on existing floor and light it. Needs 10 obsidian, 4 cobblestone and flint_and_steel in your inventory. x,y,z = the lowest-x end of the row of 4 floor blocks it will stand on, y = the floor level. The 2x3 space inside must be empty.",
+    parameters: obj(xyz, ["x", "y", "z"]),
+  },
+  {
+    name: "sleep_in_bed",
+    description: "Sleep in a bed within reach to skip the night (place one first with place_block item bed). Only at night, and not with monsters close by.",
+    parameters: obj({}),
+  },
+  {
+    name: "market",
+    description: "The Trading Post right now: what is in demand this hour (pays double), this hour's shelf and the item on sale, the staples that are always there, every selling price, and your coins. The shelf and the goods in demand change every hour. Can be read from anywhere.",
+    parameters: obj({}),
+  },
+  {
+    name: "sell",
+    description: "Sell items from your inventory to the post for coins. Only while standing at the Trading Post. Sold in whole lots; omit count to sell every full lot you carry. item 'all' sells every full lot of everything except food, arrows, coal, ingots and diamonds.",
+    parameters: obj({ item: { type: "string" }, count: { type: "integer" } }, ["item"]),
+  },
+  {
+    name: "buy",
+    description: "Buy from the Trading Post with coins. Only while standing there. count is the number of lots (default 1). Staples are always there; shelf items only in the hours they are on the shelf (market shows which).",
+    parameters: obj({ item: { type: "string" }, count: { type: "integer", description: "Lots, default 1" } }, ["item"]),
+  },
+  {
+    name: "auction",
+    description: "The auction house at the Trading Post, where players sell to each other at their own prices. action 'browse' (from anywhere) lists what is up; 'list' puts count of an item from your inventory up for a total price in coins (stackable goods only, max 8 listings); 'buy' buys listing id; 'take_back' returns your own listing id. You are paid when someone buys, and told in a later tool result.",
+    parameters: obj({ action: { type: "string", enum: ["browse", "list", "buy", "take_back"] }, item: { type: "string" }, count: { type: "integer" }, price: { type: "integer", description: "Total coins for the whole listing" }, id: { type: "integer" } }, ["action"]),
+  },
+  {
+    name: "spawner",
+    description: "Spawners here are loot machines: a placed spawner spawns no mobs, it makes its mob's drops by itself around the clock (also while you are away), up to 6 hours' worth. Buy them at the Trading Post (buy skeleton_spawner etc; market shows prices). action 'list' shows yours, what they hold and what they make per hour; 'place' puts one of kind at x,y,z, or adds to the stack if one of the same kind is already there (a stack multiplies the output; count = how many to add); 'collect' takes the drops into your inventory; 'sell' sells the drops straight from the spawner at the post's current prices, wherever it stands; 'pick_up' takes the whole stack back as items. Kinds: chicken (feathers, chicken), zombie (rotten flesh, some carrots and potatoes), cow (leather, beef), skeleton (bones, arrows), spider (string, spider eyes), creeper (gunpowder), iron_golem (iron ingots).",
+    parameters: obj({ action: { type: "string", enum: ["list", "place", "collect", "sell", "pick_up"] }, kind: { type: "string" }, ...xyz, count: { type: "integer" } }, ["action"]),
   },
   {
     name: "read_manual",

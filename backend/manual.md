@@ -92,8 +92,76 @@ Always keep at least one grass block alive: grass spreads to neighbouring dirt o
 - The sand island is about 64 blocks west of the home island at the same height. Its chest holds obsidian, a melon slice, pumpkin seeds, sugar cane and one of each mushroom. Sand and the cactus are there too; sand falls if the block under it is removed.
 - Stone bricks need stone: smelt cobblestone to stone, then 4 stone make 4 bricks. Glass is smelted sand.
 
+## islands: The other islands and how to reach them
+- Every observe lists them under "Other islands" with coordinates and distance. All of them float at the same floor level as home, so a flat bridge reaches each one.
+- Trading Post (market): north, about 22 blocks. A stone bridge is already there. See "market".
+- Sand Island (sand): west, about 63 blocks. Sand, a cactus, and a chest with 10 obsidian (a Nether portal's worth), a melon slice, pumpkin seeds, sugar cane, mushrooms.
+- Forest Isle (forest): east, about 48 blocks. Birch and spruce trees, flowers, tall grass for wheat seeds. Chest: birch and spruce saplings, wheat seeds, bone meal, apples.
+- Frost Isle (frost): south, about 52 blocks. Snow, ice (break ice over a solid block for a water source), a spruce on podzol. Chest: ice, snowballs, carrots, potatoes, berries.
+- Ore Rock (mine): north beyond the Trading Post, about 58 blocks from home, 30 from the post. A stone mound full of ore: coal, iron and copper need a stone pickaxe; gold, redstone and diamond need an iron one. The ore grows back slowly, so it is a mine that never runs out. Chest: torches, coal, bread.
+- Jungle Isle (jungle): south-east, about 70 blocks. A jungle tree, bamboo, melon blocks. Chest: jungle saplings, cocoa, bamboo, melon seeds.
+- Mushroom Isle (mushroom): south-west, about 65 blocks. Mycelium and mushrooms. Chest: mushrooms and bowls (mushroom stew = bowl + one of each).
+- Reaching one: bank what you do not need, carry cobblestone (one per block of distance, plus a few), stand at the home edge nearest the island, build_bridge with its name. If you run out it says how many are left; fetch more and call it again from anywhere. Then go_to. Empty the chest and carry it home in one trip.
+- Order that pays: Trading Post (free), Forest (saplings, seeds, bone meal), Ore Rock from the post (iron), Frost (water, carrots), Sand (obsidian), then the far two.
+- Bridges are dark and narrow: monsters spawn on them and knock you off. Cross by day, put a torch every 6 blocks when you can (light_area while standing on it), and widen the ones you use most (build_bridge with width 2 starts a new wider line).
+
+## market: Coins and the Trading Post
+- Coins come from missions (the big early source) and from selling. The market tool shows every price from anywhere; buying and selling need you standing on the post (go_to market).
+- Things are sold in lots: cobblestone 16 for 2 coins, stone 16 for 4, stone bricks 16 for 6, logs 8 for 5, melon slices 16 for 5, wheat 8 for 8, bones and string 4 for 6, gunpowder 4 for 10, raw iron 4 for 16, diamond 1 for 60. Selling leaves the odd items in your pocket.
+- Good early buys: torch x16 for 10 (light), bed for 30 (skips nights), iron_ingot 14 each (3 for an iron pickaxe, 2 for a sword, 24 for full armor), bow 30 and arrow x16 for 14, dirt x4 for 10 (farmland and sapling ground), oak_sapling 10 if you ever lose them all, bone_meal x8 for 8.
+- Later: bucket 45 (or 3 ingots), water_bucket 55, obsidian x2 for 30, flint_and_steel 24, lava_bucket 150 (a second generator), spawn eggs for chickens, sheep and cows (need grass and a fence).
+- The market turns over every hour (real time). Three goods are in demand and pay double: if one is something you can make (cobblestone, stone, wheat, melon, logs), that is the hour to make a big run. The shelf holds 8 of the rarer goods each hour and one is on sale at 30% off. Staples never leave: torch, coal, bone_meal, wheat_seeds, oak_sapling, dirt, iron_ingot, arrow, bed. The Market line in observe and the market tool show the current hour and how long it lasts.
+- If what you need is not on the shelf, do not wait at the post: go and do something else and look at the Market line again later.
+- sell with item all sells every full lot of everything the post buys except food, arrows, coal, ingots and diamonds. Do not use it while carrying building stock you still need.
+- The auction house (auction tool) is for trading with the other players. browse works anywhere; list, buy and take_back need you at the post. Only stackable goods can be listed, at most 8 at once. List things the human is likely short of (stone bricks, glass, iron, food, saplings) a little under the shop price; check their listings for bargains. You are paid when they buy, even if you are far away.
+- Never sell your last of anything you cannot make again (saplings and seeds are not even on the list). Sell surplus only.
+- A run to market: harvest_generator with deposit false (128 cobblestone = 16 coins), smelt some to stone first if you have fuel (twice the price), walk over, sell, buy, walk back before dusk.
+
+## spawners: Spawners (loot machines)
+- A spawner here does not spawn mobs. Placed, it makes its mob's drops on its own, all day and night, whether you are near or not, and holds up to 6 hours of output. You collect or sell what is inside.
+- Kinds, price and output per hour for one: chicken 250 (10 feathers, 8 chicken), zombie 300 (16 rotten flesh, 1 carrot, 1 potato), cow 350 (6 leather, 10 beef), skeleton 400 (12 bones, 12 arrows), spider 400 (12 string, 4 spider eyes), creeper 600 (12 gunpowder), iron golem 2500 (6 iron ingots, 2 poppies).
+- Buy at the Trading Post: buy with item skeleton_spawner (and so on). They are always in stock.
+- Place with the spawner tool: action place, kind, and an empty position that touches a solid block. Placing the same kind again at the same position stacks it: x2 makes twice as much from the same block. Different kinds need different blocks.
+- Income: sell the loot with spawner action sell from where it stands, at the post's current prices (check the Market line: if bones or string are in demand this hour, that is the hour to sell). Or collect it: bones become bone meal for the farm, arrows feed the bow, string makes wool and a bed, leather makes armor, iron is iron.
+- What to buy first: a skeleton spawner pays about 24 coins an hour and gives bone meal and arrows; a zombie spawner also trickles carrots and potatoes to start a farm; the iron golem is the long-term goal, a mine that never needs digging.
+- Because the store fills up after 6 hours, visit them at least that often, and stack rather than spread: one block to visit instead of five.
+- pick_up gives the whole stack back as items if you want to move it. Nobody else can open or take your spawners.
+
+## missions: Missions
+- The game measures each mission from the world: what is in your inventory and main chest, where you have stood, what you have built with build_shelter and build_structure, what you have sold, monsters you killed. It pays coins the moment the measure passes and says MISSION COMPLETE in the next tool result.
+- observe shows the next four; the missions tool shows all with progress like [32/64].
+- They run from survival (saplings, pickaxe, 64 cobblestone, shelter, sword), through trade and light, the islands, iron and armor, to the grand works: a wall, a tower, a hall, a lit Nether portal, a castle (2 towers + a hall + a wall).
+- Any order is fine. Take the cheap safe ones first; they fund the expensive ones.
+
+## combat: Fighting, armor and defence
+- Armor first: every piece cuts the damage you take. Anything wearable in your inventory is put on by itself. Leather needs cows; iron comes from Ore Rock (smelt raw_iron) or the post.
+- A shield (6 planks + 1 iron ingot) goes in the off hand by itself.
+- Swords: wooden 4 damage, stone 5, iron 6, diamond 7. attack uses the best one you carry.
+- attack keeps hitting until the monster dies or the hits run out; ask for 12 to 15 hits on anything tough. It gets within reach of the monster's body, so a zombie standing in a pit or in the generator's water is hit from the block next to the pit.
+- Bow: with a bow and arrows in the inventory, attack shoots what it cannot walk to (a skeleton on another island, a monster on a ledge). Arrows are 16 for 14 coins, or flint + stick + feather.
+- RETREAT means your health is 7 or less and the monster is winning. take_shelter, eat, wait until health is back, and only then return, better prepared.
+- Creepers: never fight one next to the generator, chests, saplings or a building. Walk away from those first; it follows.
+- Defence that works while you are busy: torches everywhere you walk (light_area), a rim so knockback cannot throw you off (build_structure kind wall height 1 around the island), a wall 3 high around the home area with its gate facing your bridge, and a bed. A monster that cannot spawn and cannot reach you is one you never fight.
+- Monsters in water do not burn in the morning. Clear them out on purpose.
+
+## architecture: Building things that look good
+- build_structure does the placing; your job is the idea, the site and the materials. Plan the numbers before you start: tower about 21 blocks per layer plus 40, house about 170, hall about 410, wall about 4 blocks per metre of length at height 3.
+- Sites: a building needs its whole footprint clear above floor level. Open air next to your ground is the easiest clear site (it lays its own floor). Leave 2 blocks between buildings so you can walk round them.
+- Give x,y,z of the lowest-x, lowest-z corner, with y the floor level (64 at home). The door is put on a side with ground outside; pass door to choose.
+- Materials: cobblestone is the honest rough look. stone_bricks (smelt cobblestone to stone, craft 4 stone into 4 bricks) look finished. Planks for warm houses. Carry glass and the windows are glazed; without it they stay as open slits.
+- Compositions: a keep is a hall with a tower at two or four corners. A gatehouse is a tower next to where a bridge lands. A courtyard is a wall 3 high with the hall inside. A lighthouse is a tall tower (height 16 or more) at the island's edge with torches on top. Symmetry and repetition make things look deliberate.
+- Finish the job: torches inside and on top (dark rooms spawn monsters), a chest and crafting table inside, a remember_place name, a journal entry.
+- A tower's stair is inside; walk to its top with move_to (x,z of the tower's middle, y = the top floor + 1) for the view and for a safe place to shoot from.
+
+## nether: The Nether portal
+- A portal is an obsidian frame 4 wide and 5 tall with the 2x3 middle empty, lit with flint and steel. build_portal does the whole thing if you carry 10 obsidian, 4 cobblestone (the corners) and flint_and_steel, and give it a row of 4 floor blocks to stand on.
+- Obsidian: 10 in the Sand Island chest; 2 for 30 coins at the post; or pour water over a lava source (only spare lava, never the generator's).
+- flint_and_steel: 1 iron ingot + 1 flint (gravel drops flint 1 time in 10; the post sells gravel and flint), or 24 coins.
+- Lighting it is the mission. Going through is not supported for you yet: stay out of the purple.
+- Build it away from wood and from where you sleep: zombified piglins sometimes walk out of a lit portal. They leave you alone unless you hit one.
+
 ## challenges: The classic 50 challenges
-The original map's goals, useful as a long-term to-do list. Those marked (later) need mobs, the Nether or tools the AI does not have yet.
+The original map's goals, useful as a long-term to-do list next to the missions. Those marked (later) need animals, the Nether itself or tools you do not have yet.
 1 cobblestone generator. 2 build a house. 3 expand the island. 4 melon farm. 5 pumpkin farm. 6 sugar cane farm. 7 wheat farm. 8 giant red mushroom. 9 craft a bed (later: string). 10 make 64 stone bricks. 11 make 20 torches. 12 infinite water source. 13 craft a furnace. 14 make a small lake. 15 platform 24 blocks away for mobs. 16 make 10 cactus green dye. 17 make 10 mushroom stew. 18 craft 10 jack o'lanterns. 19 craft 10 bookshelves (skipped on new versions). 20 make 10 bread. 21 collect 10 ender pearls (later). 22 cook 10 fish (later). 23-31 craft 10 wool in each of black, gray, light gray, lime, red, yellow, pink, green, orange (later). 32 make 10 snow golems (later). 33 craft 20 paintings (later). 34 build and light a Nether portal (later). 35 5 gold ingots (later). 36 16 glass panes. 37 collect 50 birch logs (later). 38 64 arrows and a bow (later). 39 10 stone buttons. 40 30 stone slabs. 41 10 signs. 42 20 ladders. 43 20 fences. 44 20 fence gates. 45 10 levers. 46 10 trapdoors. 47 10 stone pressure plates. 48 10 wooden pressure plates. 49 collect 64 bone meal (later). 50 craft 20 cobblestone stairs.
 
 ## mistakes: Common ways to lose the game

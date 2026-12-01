@@ -22,7 +22,9 @@ const HELP = [
   "!come - walk to you",
   "!auto on / !auto off - let me keep playing on my own",
   "!away on / !away off - keep playing while nobody is in the world",
+  "!solo on / !solo off - solo: I play my own game and make my own risky calls; off: I ask you first",
   "!yes / !no - answer when I ask for permission",
+  "For you: !menu (tap menu), !missions, !coins, !market, !sell <item> or !sell all, !buy <item>, !ah (auction house), !places",
 ];
 
 export class Agent {
@@ -54,6 +56,7 @@ export class Agent {
     // Memory files written by older versions lack the newer lists.
     for (const [key, value] of Object.entries(emptyMemory())) if (typeof this.memory[key] !== typeof value || Array.isArray(this.memory[key]) !== Array.isArray(value)) this.memory[key] = value;
     this.defending = false;
+    this.world = null; // coins and missions as last reported by the game, for the web page
     this.shelteredForNight = false;
     this.idleStreak = 0; // own-play tasks in a row that changed nothing
     this.tasks = [];
@@ -130,6 +133,9 @@ export class Agent {
       } else if (command === "away on" || command === "away off") {
         this.config.save(command === "away on" ? { playAlone: true, autonomous: true } : { playAlone: false });
         await this.say(command === "away on" ? "OK, I'll keep playing while you're gone, until today's spending limit. !away off to stop." : "OK, I'll only play while someone is here.");
+      } else if (command === "solo on" || command === "solo off") {
+        this.config.save(command === "solo on" ? { solo: true, autonomous: true } : { solo: false });
+        await this.say(command === "solo on" ? "OK, solo it is: my own goals, my own risks. I'll still help when you ask." : "OK, teammate mode: I'll ask you before anything risky.");
       } else if (command === "yes" || command === "no") {
         await this.say("I'm not waiting for an answer right now.");
       } else {
@@ -207,7 +213,9 @@ export class Agent {
     this.link
       .rpc("attack", { id: event.id, hits: 12 }, 60000)
       .then((reply) => {
-        const line = String(reply.text ?? "").split("\n")[0];
+        // News lines (armor put on, a mission paid) can come before the fight's own line.
+        const lines = String(reply.text ?? "").split("\n");
+        const line = lines.find((l) => /^(Killed|Hit|RETREAT|Swung)/.test(l)) ?? lines[0];
         this.log(reply.ok ? "result" : "fail", line);
         const mob = event.mob.replace(/_/g, " ");
         if (reply.ok && /^Killed/.test(line)) {
@@ -217,6 +225,11 @@ export class Agent {
         if (reply.ok && /out of reach/.test(line)) {
           this.journal.add(`I knocked a ${mob} off the island near ${whom === "me" ? "myself" : whom}.`, "game");
           return this.say(`Knocked the ${mob} off the edge.`);
+        }
+        if (reply.ok && /^RETREAT/.test(line)) {
+          // Losing the fight: plain code gets it to safety before the model is asked anything.
+          this.journal.add(`A ${mob} had me down to low health and I ran for the shelter.`, "game");
+          return this.link.rpc("take_shelter", {}, 120000).then((r) => this.log(r.ok ? "result" : "fail", String(r.text ?? "").split("\n")[0]));
         }
       })
       .catch(() => {})
@@ -274,6 +287,7 @@ export class Agent {
           // Not going to act on its own. With a human online it would otherwise stand in the open all
           // night, so plain code puts it in its shelter at dusk and lets it out in the morning.
           // (With nobody online the game takes its player out of the world instead.)
+          this.world = { coins: reply.coins, missions: reply.missions };
           if (alone || !reply.island?.shelter) return;
           if (reply.night && !this.shelteredForNight) {
             this.shelteredForNight = true;
@@ -287,7 +301,8 @@ export class Agent {
           return;
         }
         this.shelteredForNight = false;
-        this.tasks.push({ instruction: autonomousInstruction({ alone, night: Boolean(reply.night), shelter: Boolean(reply.island?.shelter) }), sender: "" });
+        this.world = { coins: reply.coins, missions: reply.missions };
+        this.tasks.push({ instruction: autonomousInstruction({ alone, night: Boolean(reply.night), shelter: Boolean(reply.island?.shelter), solo: Boolean(this.config.get("solo")) }), sender: "" });
         this.#pump();
       })
       .catch(() => {});
@@ -340,7 +355,7 @@ export class Agent {
       throw Object.assign(error, { playerMessage: `My AI model is not set up: ${error.message}` });
     }
 
-    const system = systemPrompt({ botName: this.config.get("botName") });
+    const system = systemPrompt({ botName: this.config.get("botName"), solo: Boolean(this.config.get("solo")) });
     const observation = (await this.link.rpc("observe", {}, 20000)).text;
     let input = { text: taskMessage({ instruction: task.instruction, sender: task.sender, notes: this.memory.notes, recent: this.memory.recent, lessons: this.memory.lessons, failures: this.memory.failures, projects: this.memory.projects, self: this.memory.self, journal: this.journal.latest(8), observation }) };
     const maxSteps = Math.max(3, this.config.get("maxStepsPerTask"));
@@ -396,7 +411,9 @@ export class Agent {
     this.log("action", `${call.name} ${shown.length > 160 ? shown.slice(0, 160) + "…" : shown}`);
     if (args.__invalid) return { id: call.id, content: "The tool arguments were not valid JSON. Try again.", isError: true };
     if (!TOOLS.some((t) => t.name === call.name)) return { id: call.id, content: `There is no tool named "${call.name}".`, isError: true };
-    delete args.approved; // only the human can approve risky actions
+    delete args.approved; // never taken from the model directly
+    const confirmed = args.confirm === true; // solo play: its own second, deliberate yes
+    delete args.confirm;
 
     if (call.name === "set_notes") {
       this.memory.notes = String(args.notes ?? "").slice(0, 6000);
@@ -442,7 +459,15 @@ export class Agent {
 
     try {
       let reply = await this.link.rpc(call.name, args);
-      if (reply.needsApproval) {
+      if (reply.needsApproval && this.config.get("solo")) {
+        // A solo player decides for itself, but never by accident: the first try only explains the risk.
+        if (!confirmed) {
+          this.log("info", `Risky action held for a second look: ${reply.needsApproval}`);
+          return { id: call.id, content: `RISKY, not done: you are about to ${reply.needsApproval}. You play solo, so this is your call and nobody will catch a mistake. If you have checked the state and it is worth it, send the same call again with confirm: true. Otherwise do it another way.`, isError: true };
+        }
+        this.log("info", `Solo decision, going ahead: ${reply.needsApproval}`);
+        reply = await this.link.rpc(call.name, { ...args, approved: true });
+      } else if (reply.needsApproval) {
         const approved = await this.#askPermission(reply.needsApproval);
         if (approved === null) return { id: call.id, content: `Not done: this needs the human's permission (${reply.needsApproval}) and nobody answered. Do something else, or ask them again later.`, isError: true };
         if (!approved) return { id: call.id, content: `Not done: the human said NO to this (${reply.needsApproval}). Do not try it again unless they ask.`, isError: true };
@@ -528,6 +553,8 @@ export class Agent {
       projects: this.memory.projects,
       self: this.memory.self,
       journal: this.journal.latest(12),
+      coins: this.world?.coins ?? null,
+      missions: this.world?.missions ?? "",
     };
   }
 
@@ -539,7 +566,8 @@ export class Agent {
 }
 
 /** Actions that only look; a task made of these alone changed nothing. */
-const READ_ONLY = new Set(["observe", "look_in_chest", "wait", "wait_for_day", "move_to", "come_to_player"]);
+const READ_ONLY = new Set(["observe", "look_in_chest", "wait", "wait_for_day", "move_to", "come_to_player", "go_to", "missions", "market"]);
+
 
 const emptyMemory = () => ({ notes: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {} });
 

@@ -67,6 +67,7 @@ class ScriptedProvider {
     if (input.text && !this.plan) {
       const task = input.text.split("\n").pop();
       if (/collect/i.test(task)) this.plan = [["take_from_chest", { x: 5, y: 65, z: 1, item: "stone_pickaxe" }], ["harvest_generator", { count: 6 }]];
+      else if (/my own call/i.test(task)) this.plan = [["mine_block", { x: 4, y: 64, z: 0 }], ["mine_block", { x: 4, y: 64, z: 0, confirm: true }]];
       else if (/grass/i.test(task)) this.plan = [["mine_block", { x: 4, y: 64, z: 0 }]];
       else this.plan = [];
     }
@@ -130,7 +131,8 @@ try {
   check("It reported the outcome in chat", report.length > 0, `AI said: "${report.slice(0, 200)}"`);
   if (!live) check("The report matches the verified numbers", report.includes(`now has ${after}`), "");
 
-  // 4. A risky action is held until the human answers; "no" means it is not done.
+  // 4. Teammate mode: a risky action is held until the human answers; "no" means it is not done.
+  backend.config.save({ solo: false });
   agent.onChat("Tester", "Mine the grass block at 4 64 0.");
   try {
     await until("a permission request", () => agent.view().approval !== "", live ? 120000 : 30000);
@@ -155,6 +157,24 @@ try {
   // 6. The pickaxe it took is still in its inventory.
   const inventoryLine = (await link.rpc("observe", { radius: 2 }, 20000)).text.split("\n")[0];
   check("The AI player still holds its pickaxe", /stone_pickaxe x1/.test(inventoryLine), inventoryLine);
+
+  // 7. Solo mode: the same risky action is the AI's own call. The first try only explains the risk;
+  //    a deliberate second try goes ahead, and the human is never asked. (Scripted model only.)
+  if (!live) {
+    backend.config.save({ solo: true });
+    const from = backend.history.length;
+    agent.onChat("Tester", "Mine the grass block at 4 64 0, it is my own call.");
+    await until("the task to start", () => !idle(), 10000);
+    await until("the task to finish", idle, 90000);
+    const lines = backend.history.slice(from).map((e) => `[${e.kind}] ${e.text}`);
+    const held = lines.findIndex((l) => /held for a second look/.test(l));
+    const went = lines.findIndex((l) => /Solo decision, going ahead/.test(l));
+    check("Solo: the first try at a risky action is held and the risk explained", held >= 0, lines.slice(0, 6).join("\n"));
+    check("Solo: the deliberate second try goes ahead without asking the human", went > held && held >= 0 && !lines.some((l) => l.startsWith("[ask]")), lines.slice(0, 8).join("\n"));
+    const seen = (await link.rpc("observe", { radius: 6 }, 20000)).text;
+    const grassLine = seen.split("\n").find((l) => l.includes("grass_block [")) ?? "";
+    check("Solo: the block was really mined", !/y=64: z=0 x=0\.\.5/.test(grassLine), grassLine.trim().slice(0, 140));
+  }
 } catch (error) {
   failed = true;
   console.log(`\nFAIL  ${error.message}`);

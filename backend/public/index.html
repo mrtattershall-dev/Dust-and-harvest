@@ -62,6 +62,12 @@
     </div>
   </section>
 
+  <section id="world" hidden>
+    <h2>Missions</h2>
+    <p id="coins" style="margin:0 0 6px"></p>
+    <p class="hint" id="missions" style="white-space:pre-wrap; margin:0"></p>
+  </section>
+
   <section id="approval" hidden>
     <h2>Permission needed</h2>
     <p id="approvalText"></p>
@@ -136,6 +142,7 @@
         </div>
       </div>
       <label><input type="checkbox" id="autonomous"> Let the AI keep playing on its own when idle (uses more tokens)</label>
+      <label><input type="checkbox" id="solo"> Solo player: its own goals, and risky actions are its own call (off: it asks you first)</label>
       <label><input type="checkbox" id="playAlone"> Keep playing while nobody is in the world (spends until the daily limit; when it stops, its player leaves the world so it cannot be killed)</label>
       <div class="row">
         <button class="primary" id="save">Save</button>
@@ -184,6 +191,9 @@ function render() {
   $("aiDot").classList.toggle("idle", !state.agent.working);
   $("aiText").textContent = state.agent.working ? `AI: working on "${state.agent.task.slice(0, 60)}"` : "AI: idle";
   $("usage").textContent = state.usageText;
+  $("world").hidden = !state.agent.missions;
+  $("coins").textContent = state.agent.coins == null ? "" : `The AI has ${state.agent.coins} coins.`;
+  $("missions").textContent = state.agent.missions || "";
   $("approval").hidden = !state.agent.approval;
   $("approvalText").textContent = state.agent.approval;
 
@@ -201,6 +211,7 @@ function render() {
     $("listen").value = state.config.listen;
     $("autonomous").checked = state.config.autonomous;
     $("playAlone").checked = state.config.playAlone;
+    $("solo").checked = state.config.solo;
     for (const key of NUMBERS) $(key).value = state.config[key];
     showAccount();
     const account = state.config.accounts[state.config.provider];
@@ -216,7 +227,7 @@ $("provider").onchange = showAccount;
 $("save").onclick = async () => {
   const body = {
     provider: $("provider").value, effort: $("effort").value, botName: $("botName").value.trim() || "Claude",
-    listen: $("listen").value, autonomous: $("autonomous").checked, playAlone: $("playAlone").checked,
+    listen: $("listen").value, autonomous: $("autonomous").checked, playAlone: $("playAlone").checked, solo: $("solo").checked,
     account: { apiKey: $("apiKey").value, model: $("model").value, baseUrl: $("baseUrl").value },
   };
   for (const key of NUMBERS) body[key] = Number($(key).value) || 0;

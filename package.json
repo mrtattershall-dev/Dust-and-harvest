@@ -9,9 +9,12 @@
     "start": "node server/run.mjs",
     "verify": "node server/verify.mjs",
     "verify:abilities": "node server/verify-abilities.mjs",
-    "typecheck": "tsc -p addon/tsconfig.json"
+    "typecheck": "tsc -p addon/tsconfig.json",
+    "verify:world": "node server/verify-world.mjs"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0"
   },

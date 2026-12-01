@@ -11,6 +11,11 @@ import { createIsland } from "./island.js";
 import { sendEvent, sendResult, startNet } from "./net.js";
 import { clearStop, requestStop } from "./util.js";
 import { startWatch } from "./watch.js";
+import { showBoard } from "./ledger.js";
+import { ensurePlaces } from "./places.js";
+import { playerCommand, startPlayers } from "./players.js";
+import { sellPrice } from "./market.js";
+import { startSpawners } from "./spawners.js";
 
 let queue = Promise.resolve();
 const seen = new Set();
@@ -44,6 +49,8 @@ function onCommand(command) {
 
 world.afterEvents.chatSend.subscribe((event) => {
   if (isBot(event.sender)) return;
+  // Market, mission and menu commands are answered by the game itself; everything else is for the AI.
+  if (event.message.startsWith("!") && playerCommand(event.sender, event.message)) return;
   sendEvent({ type: "chat", sender: event.sender.name, message: event.message });
 });
 
@@ -63,6 +70,8 @@ world.afterEvents.playerLeave.subscribe((event) => {
 
 startBotJobs();
 startWatch();
+startPlayers();
+startSpawners(sellPrice);
 
 world.afterEvents.worldLoad.subscribe(() => {
   loadBotName();
@@ -72,6 +81,12 @@ world.afterEvents.worldLoad.subscribe(() => {
       world.getDimension("overworld").runCommand("gamerule dofiretick false");
     } catch {
       // not critical
+    }
+    try {
+      // One sleeper is enough to skip the night: the AI's player never has to hold a human's night up, or the other way round.
+      world.getDimension("overworld").runCommand("gamerule playerssleepingpercentage 1");
+    } catch {
+      // older versions: the night skips only when everyone sleeps
     }
     try {
       if (!getIsland()) {
@@ -88,6 +103,11 @@ world.afterEvents.worldLoad.subscribe(() => {
       getBot();
       console.warn("[SkyAI] AI player is in the world");
       sendEvent({ type: "ready" });
+      showBoard();
+      // The other islands and the Trading Post, also added to a world that existed before they did.
+      ensurePlaces()
+        .then(() => console.warn("[SkyAI] places ready"))
+        .catch((e) => console.warn(`[SkyAI] places problem: ${e}`));
     } catch (e) {
       console.warn(`[SkyAI] startup problem: ${e}`);
     }

@@ -9,7 +9,7 @@ import { BlockPermutation } from "@minecraft/server";
 import { makeStack } from "./blocks.js";
 import { overworld, setProp, sleep } from "./util.js";
 
-function set(dim, x, y, z, type) {
+export function set(dim, x, y, z, type) {
   dim.setBlockType({ x, y, z }, "minecraft:" + type);
 }
 
@@ -32,14 +32,14 @@ export function buildTree(dim, base, wood = "oak") {
   for (let dy = 0; dy < height; dy++) set(dim, base.x, base.y + dy, base.z, `${wood}_log`);
 }
 
-function fillChest(dim, pos, items) {
+export function fillChest(dim, pos, items) {
   dim.setBlockType(pos, "minecraft:chest");
   const chest = dim.getBlock(pos)?.getComponent("minecraft:inventory")?.container;
   if (!chest) return;
   for (const [id, amount] of items) chest.addItem(makeStack(id, amount));
 }
 
-async function waitForChunk(dim, pos) {
+export async function waitForChunk(dim, pos) {
   for (let i = 0; i < 200; i++) {
     try {
       if (dim.getBlock(pos)) return true;

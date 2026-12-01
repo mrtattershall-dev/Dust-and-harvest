@@ -1,10 +1,11 @@
 // The AI's body: a simulated player. It is a real Player entity created by
 // the server (health, hunger, inventory, survival rules, appears in the
 // player list) that is driven by this script instead of a network client.
-import { world, system, GameMode, ItemStack } from "@minecraft/server";
+import { world, system, EquipmentSlot, GameMode, ItemStack } from "@minecraft/server";
 import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 import { findPath } from "./pathfind.js";
 import { sendEvent } from "./net.js";
+import { setLedgerBotName } from "./ledger.js";
 import { center, dist, fail, getProp, overworld, posStr, setProp, short, sleep } from "./util.js";
 
 export const REACH = 4.5;
@@ -33,6 +34,7 @@ export function setBotName(name) {
   if (clean === botName) return;
   botName = clean;
   setProp("skyai:botName", botName);
+  setLedgerBotName(botName);
   // The name is fixed when a player is created, so re-create the bot under the new name.
   if (bot && bot.isValid) {
     saveInventory();
@@ -45,6 +47,7 @@ export function setBotName(name) {
 
 export function loadBotName() {
   botName = getProp("skyai:botName", "Claude");
+  setLedgerBotName(botName);
 }
 
 // ---------- inventory persistence ----------
@@ -61,12 +64,37 @@ export function saveInventory() {
     const durability = item.getComponent("minecraft:durability");
     items.push({ s: i, id: item.typeId, n: item.amount, d: durability ? durability.damage : 0 });
   }
+  // Worn armor and the off hand are not part of the inventory container.
+  const worn = [];
+  try {
+    const eq = bot.getComponent("minecraft:equippable");
+    for (const slot of WORN_SLOTS) {
+      const item = eq?.getEquipment(slot);
+      if (!item) continue;
+      const durability = item.getComponent("minecraft:durability");
+      worn.push({ slot, id: item.typeId, n: item.amount, d: durability ? durability.damage : 0 });
+    }
+  } catch {
+    // saved without armor
+  }
   const l = bot.location;
-  setProp("skyai:bot", { items, at: { x: l.x, y: l.y, z: l.z } });
+  setProp("skyai:bot", { items, worn, at: { x: l.x, y: l.y, z: l.z } });
 }
+
+const WORN_SLOTS = [EquipmentSlot.Head, EquipmentSlot.Chest, EquipmentSlot.Legs, EquipmentSlot.Feet, EquipmentSlot.Offhand];
 
 function restoreInventory(player, saved) {
   const c = container(player);
+  for (const entry of saved.worn ?? []) {
+    try {
+      const stack = new ItemStack(entry.id, entry.n);
+      const durability = stack.getComponent("minecraft:durability");
+      if (durability && entry.d) durability.damage = entry.d;
+      player.getComponent("minecraft:equippable")?.setEquipment(entry.slot, stack);
+    } catch {
+      // item no longer exists in this game version
+    }
+  }
   for (const entry of saved.items ?? []) {
     try {
       const stack = new ItemStack(entry.id, entry.n);
