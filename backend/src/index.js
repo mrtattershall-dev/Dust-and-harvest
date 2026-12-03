@@ -99,6 +99,19 @@ export function startBackend({ port = 8765, dataDir, makeProvider, quiet = false
         return send(200, link.handlePoll(await readJson(req)));
       }
 
+      // Maintenance hook, this machine only: run one game action directly, without the AI model.
+      if (url.pathname === "/local/rpc") {
+        const remote = req.socket.remoteAddress ?? "";
+        const local = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+        if (req.method !== "POST" || !local || req.headers["x-forwarded-for"]) return send(403, { error: "forbidden" });
+        const body = await readJson(req);
+        try {
+          return send(200, await link.rpc(String(body.method), body.args ?? {}, Number(body.timeoutMs) || 120000));
+        } catch (error) {
+          return send(200, { ok: false, text: String(error?.message ?? error) });
+        }
+      }
+
       if (uiPassword) {
         const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Basic\s+/i, ""), "base64").toString().split(":").slice(1).join(":");
         if (!same(given, uiPassword)) {

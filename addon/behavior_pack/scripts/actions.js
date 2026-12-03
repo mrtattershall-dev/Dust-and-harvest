@@ -1428,15 +1428,39 @@ function safetyLine(bot) {
   return `Safety: ${phase}; ${where}; ${monsters} monsters within 24 blocks; ${sword ? "you have a sword" : "you have NO sword"}; ${armor} armor pieces worn; ${torches} torches within 8 blocks; ${hasBed ? `bed at ${posStr(bed)} (wait_for_day or sleep_in_bed skips the night in seconds)` : "no bed"}. Night work: ${fit ? `FIT (you are armed: keep working near home${armor < 2 && torches < 2 ? "; armor and torches would make it safer, get them soon" : ""})` : "NOT fit: you have no sword. Craft one now (stone_sword = 2 cobblestone + 1 stick, wooden_sword = 2 planks + 1 stick), then get on with work"}.`;
 }
 
+/** Maintenance only (not offered to the AI): every non-air block in a box, as compressed runs. */
+function scan(bot, args) {
+  const a = toPos(args.from);
+  const b = toPos(args.to);
+  const byType = new Map();
+  for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) {
+    for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) {
+      for (let z = Math.min(a.z, b.z); z <= Math.max(a.z, b.z); z++) {
+        let block;
+        try {
+          block = bot.dimension.getBlock({ x, y, z });
+        } catch {
+          continue;
+        }
+        if (!block || block.isAir) continue;
+        const name = describeBlock(block);
+        if (!byType.has(name)) byType.set(name, []);
+        byType.get(name).push({ x, y, z });
+      }
+    }
+  }
+  return [...byType].map(([name, list]) => `${name} [${list.length}]: ${compressPositions(list)}`).join("\n") || "nothing but air";
+}
+
 const ACTIONS = {
   observe, move_to: moveTo, come_to_player: comeToPlayer, mine_block: mine, place_block: place, look_in_chest: lookInChest,
   take_from_chest: takeFromChest, put_in_chest: putInChest, craft, harvest_generator: harvestGenerator, wait, say,
   remember_place: rememberPlace, give_to_player: giveToPlayer, emergency_sapling: emergencySapling,
-  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack, missions,
+  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack, missions, scan,
 };
 
 // Actions that must not be delayed or padded by the reflexes.
-const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner", "bank"]);
+const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner", "bank", "scan"]);
 
 /**
  * Run one action. Always resolves to { ok, text } or, for risky actions,
