@@ -37,6 +37,22 @@ export class Budget {
     if (this.state.day !== today()) this.state = { day: today(), usd: 0, tokens: 0, calls: 0, unpriced: false };
   }
 
+  /**
+   * Is today's spending ahead of an even pace? The daily limit is spread over the
+   * 24 hours of the budget day (UTC, like the limit itself), with two hours' worth of
+   * head start, so the AI plays all day instead of spending everything before breakfast
+   * and standing idle until the reset. Returns 0 if on pace, else minutes until it is.
+   */
+  minutesAheadOfPace(now = Date.now()) {
+    this.#rollOver();
+    const limit = this.config.get("dailyUsdLimit");
+    if (!(limit > 0) || this.config.get("pace") === false) return 0;
+    const fraction = (now % 86400000) / 86400000;
+    const allowance = limit * Math.min(1, fraction + 2 / 24);
+    if (this.state.usd < allowance) return 0;
+    return Math.max(1, Math.ceil((this.state.usd / limit - 2 / 24 - fraction) * 24 * 60));
+  }
+
   /** Returns "" if another model call is allowed, otherwise the reason it is not. */
   blocked() {
     this.#rollOver();

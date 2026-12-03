@@ -313,6 +313,11 @@ try {
     await command("scriptevent skyai:age 600");
     r = await act("spawner", { action: "list" });
     check("Storage stops at six hours of output", /holds bone x144, arrow x144/.test(r.text), r.text.slice(0, 300));
+    const ping = await act("ping", {});
+    const lootJob = (ping.jobs ?? []).find((j) => j.title === "Sell what your spawners made");
+    check("Loot waiting in spawners is offered as a job, with what it is worth", Boolean(lootJob) && lootJob.coins >= 100 && /items waiting/.test(lootJob.progress), JSON.stringify(ping.jobs ?? []).slice(0, 500));
+    const seenLoot = (await act("observe", { radius: 2 })).text;
+    check("The observation says what the spawner loot is worth", /TOTAL \d+ items waiting, worth about \d+ coins/.test(seenLoot), seenLoot.split("\n").find((l) => l.includes("Your spawners")) ?? "");
     const before = await coinsNow();
     r = await act("spawner", { action: "sell" }); // no position: every spawner it owns
     const gained = (await coinsNow()) - before;

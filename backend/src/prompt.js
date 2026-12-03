@@ -196,12 +196,15 @@ export function autonomousInstruction({ alone = false, night = false, shelter = 
 }
 
 /** The game says nothing has been achieved for several sessions: name one job and set the cautious habits aside. */
-export function stallInstruction({ sessions, job, base }) {
-  const named = job ? `"${job.title}" [${job.progress}]: ${job.how} It pays ${job.coins} coins.` : "the first contract or mission in the current state";
+export function stallInstruction({ sessions, jobs = [], job, base }) {
+  const list = jobs.length ? jobs : job ? [job] : [];
+  const named = list.length
+    ? "\n" + list.map((j, i) => `   ${String.fromCharCode(97 + i)}) "${j.title}" [${j.progress}]: ${j.how}${j.coins ? ` Worth ${j.coins} coins.` : ""}`).join("\n") + "\n   Take the first of these that is possible right now. A job that needs monsters when there are none, or a target you cannot reach, is not possible right now: take the next one."
+    : "the first contract or mission in the current state";
   return `STALL ALERT, measured by the game and not a matter of opinion: your last ${sessions} sessions changed nothing that counts. No coins earned, nothing built, mined, harvested, sold or killed. Whatever you have been telling yourself is not working, so for this session your avoid-style lessons are set aside and are not shown.
 Do this now, in order:
 1. kit, and if anything is still missing (pickaxe, sword, food) go_to market and buy it. You have coins.
-2. Work on this job until its number moves: ${named}
+2. Work on one job until its number moves: ${named}
 3. If that job is truly impossible right now, say in one line what blocks it and do the next contract instead. Something must be different in the world when this session ends.
 You may not end this session by saving notes, writing in the journal or deciding to wait. ${base}`;
 }

@@ -59,6 +59,7 @@ export class Agent {
     this.memory.lessons = normaliseLessons(this.memory.lessons);
     this.defending = false;
     this.lastStatus = ""; // the last "You are at ..." line seen: position and inventory
+    this.pacing = false;
     this.failedCalls = new Map(); // call signature -> { status, why }: calls that failed and have not been worth repeating since
     this.world = null; // coins and missions as last reported by the game, for the web page
     this.shelteredForNight = false;
@@ -278,7 +279,7 @@ export class Agent {
     // After tasks that changed nothing in the world (blocked, waiting on the human), slow down instead of
     // paying to find out again every 20 seconds: 20s, 40s, ... up to 15 minutes.
     // Straight on to the next thing after a task that got something done; back off only when tasks keep changing nothing.
-    const gap = this.idleStreak === 0 ? 2000 : Math.min(300000, 15000 * 2 ** Math.min(this.idleStreak - 1, 5));
+    const gap = this.idleStreak === 0 ? 5000 : Math.min(600000, 20000 * 2 ** Math.min(this.idleStreak - 1, 5));
     if (this.working || this.tasks.length > 0 || !this.link.connected || Date.now() - this.lastAuto < gap) return;
     this.lastAuto = Date.now();
     this.link
@@ -307,10 +308,28 @@ export class Agent {
         }
         this.shelteredForNight = false;
         this.world = { coins: reply.coins, missions: reply.missions };
+        // With nobody online, keep to an even pace through the day instead of spending the whole limit in a burst.
+        const ahead = alone ? this.budget.minutesAheadOfPace() : 0;
+        if (ahead > 0) {
+          if (!this.pacing) this.log("info", `Pacing: today's spending is ahead of an even pace, so playing alone pauses for about ${ahead} minutes. (It carries on at once if someone joins or asks for something.)`);
+          this.pacing = true;
+          return;
+        }
+        this.pacing = false;
         const stalled = this.#stalled();
-        if (stalled) this.log("info", `Stall check: nothing measurable changed in the last ${stalled} sessions. Cautious lessons are set aside and a job is named.`);
         const base = autonomousInstruction({ alone, night: Boolean(reply.night), shelter: Boolean(reply.island?.shelter), solo: Boolean(this.config.get("solo")) });
-        this.tasks.push({ instruction: stalled ? stallInstruction({ sessions: stalled, job: reply.nextJob, base }) : base, sender: "", stalled: Boolean(stalled) });
+        let instruction = base;
+        if (stalled) {
+          // Jobs the game says can be worked on now; the one named last time goes to the back, so a job that
+          // turned out to be impossible is not named again and again.
+          const jobs = [...(reply.jobs ?? (reply.nextJob ? [reply.nextJob] : []))];
+          const last = this.memory.lastStallJob;
+          jobs.sort((a, b) => Number(a.title === last) - Number(b.title === last));
+          this.memory.lastStallJob = jobs[0]?.title ?? "";
+          this.log("info", `Stall check: nothing measurable changed in the last ${stalled} sessions. Cautious lessons are set aside; jobs named: ${jobs.slice(0, 3).map((j) => j.title).join(", ") || "none"}.`);
+          instruction = stallInstruction({ sessions: stalled, jobs: jobs.slice(0, 3), base });
+        }
+        this.tasks.push({ instruction, sender: "", stalled: Boolean(stalled) });
         this.#pump();
       })
       .catch(() => {});
@@ -343,8 +362,9 @@ export class Agent {
       this.memory.recent.push({ instruction: task.sender ? task.instruction : `(${task.label ?? "playing on my own"})`, outcome: String(outcome).slice(0, 300) + measured });
       this.memory.recent = this.memory.recent.slice(-6);
       this.#saveMemory();
+      // Back off after sessions the game measured as achieving nothing, however busy they were.
       if (task.sender) this.idleStreak = 0;
-      else this.idleStreak = this.current.changed > 0 ? 0 : this.idleStreak + 1;
+      else this.idleStreak = (gain === null ? this.current.changed > 0 : gain > 0) ? 0 : this.idleStreak + 1;
       this.current = null;
     }
     this.working = false;

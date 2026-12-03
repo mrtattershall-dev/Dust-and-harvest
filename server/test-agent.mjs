@@ -56,7 +56,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 }
 
 // ---------- the agent with a stand-in game and a scripted model ----------
-function makeAgent({ plans, replies, memory }) {
+function makeAgent({ plans, replies, memory, jobs }) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "skyai-agent-"));
   if (memory) fs.writeFileSync(path.join(dataDir, "memory.json"), JSON.stringify(memory));
   const config = new Config(dataDir);
@@ -68,7 +68,7 @@ function makeAgent({ plans, replies, memory }) {
     connected: true,
     rpc: async (method, args) => {
       calls.push({ method, args });
-      if (method === "ping") return { ok: true, players: [], night: false, island: { shelter: {} }, coins: 10, missions: "", progress, nextJob: { title: "Quarry order", progress: "0/128", how: "Harvest 128 cobblestone.", coins: 30 } };
+      if (method === "ping") return { ok: true, players: [], night: false, island: { shelter: {} }, coins: 10, missions: "", progress, ...(jobs ? { jobs } : {}), nextJob: { title: "Quarry order", progress: "0/128", how: "Harvest 128 cobblestone.", coins: 30 } };
       if (method === "observe") return { ok: true, text: "You are at (1,65,1), health 20/20, hunger 20/20. Inventory: empty." };
       if (method === "say") return { ok: true, text: "Message sent." };
       const reply = replies[method]?.(args) ?? { ok: true, text: "Done.\nYou are at (1,65,1), health 20/20, hunger 20/20. Inventory: empty." };
@@ -133,6 +133,48 @@ const idle = async (agent, ms = 15000) => {
   check("The stall is logged", log.some((l) => /Stall check: nothing measurable changed in the last 3 sessions/.test(l)));
   check("Once work is measured again the stall is over", agent.memory.gains.at(-1) === 16 && /progress \+16/.test(agent.memory.recent.at(-1).outcome), JSON.stringify(agent.memory.gains));
   agent.config.save({ autonomous: false });
+}
+
+{
+  // The job named last time turned out impossible: the next stall alert must lead with a different one.
+  const jobs = [
+    { title: "Scourge of the night", progress: "61/150", how: "Kill 150 monsters.", coins: 300 },
+    { title: "Sell what your spawners made", progress: "1200 items waiting", how: "spawner with action sell.", coins: 530 },
+    { title: "Master builder", progress: "338/2000", how: "Place 2000 blocks.", coins: 250 },
+  ];
+  const { agent, seenByModel, log } = makeAgent({
+    plans: [[]],
+    replies: {},
+    jobs,
+    memory: { notes: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {}, gains: [0, 0, 0, 0], lastStallJob: "Scourge of the night" },
+  });
+  await sleep(5600);
+  await idle(agent);
+  const first = seenByModel[0] ?? "";
+  const order = ["Sell what your spawners made", "Master builder", "Scourge of the night"].map((t) => first.indexOf(t));
+  check("A stall alert lists doable jobs and puts the one named last time at the back", /STALL ALERT/.test(first) && order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2], first.slice(first.indexOf("STALL"), first.indexOf("STALL") + 900));
+  check("It tells the model to skip a job that is not possible right now", /Take the first of these that is possible right now/.test(first));
+  check("After a session with nothing measured the next one is not started straight away", agent.idleStreak >= 1, String(agent.idleStreak));
+  agent.config.save({ autonomous: false });
+}
+
+{
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "skyai-budget-"));
+  const config = new Config(dataDir);
+  config.save({ dailyUsdLimit: 2 });
+  const budget = new Budget(dataDir, config);
+  const at = (hours) => Math.floor(Date.now() / 86400000) * 86400000 + hours * 3600000;
+  budget.state.usd = 0.3;
+  check("Early in the day a little spending is within the pace (two hours of head start)", budget.minutesAheadOfPace(at(3)) === 0);
+  budget.state.usd = 1.0;
+  const wait = budget.minutesAheadOfPace(at(3));
+  check("Half the day's limit spent three hours in is ahead of the pace, by about seven hours", wait > 6.5 * 60 && wait < 7.5 * 60, String(wait));
+  check("The same spending is on pace by mid-afternoon", budget.minutesAheadOfPace(at(15)) === 0);
+  budget.state.usd = 1.99;
+  check("Near the end of the day almost the whole limit may be spent", budget.minutesAheadOfPace(at(23)) === 0);
+  config.save({ pace: false });
+  budget.state.usd = 1.0;
+  check("Pacing can be switched off", budget.minutesAheadOfPace(at(3)) === 0);
 }
 
 console.log(`\n${failed === 0 ? "ALL CHECKS PASSED" : `${failed} CHECK(S) FAILED`}`);

@@ -18,7 +18,7 @@ import { coverGenerator, generatorLeaks, refillHome, repairGenerator } from "./i
 import { ROUTINE_ACTIONS } from "./routines.js";
 import { bump, coins, saveLedger } from "./ledger.js";
 import { contractsText, evaluateMissions, missionsText, noteReached, progressScore } from "./missions.js";
-import { marketNews, takeMail } from "./market.js";
+import { marketNews, sellPrice, takeMail } from "./market.js";
 import { spawnerList } from "./spawners.js";
 import { grassFind, isWildGrass, registerCrop, seasonText } from "./seasons.js";
 import { cropByBlock } from "./farmconfig.js";
@@ -1012,7 +1012,10 @@ async function attack(bot, args) {
           if (await shootArrow(bot, target)) shots++;
           continue;
         }
-        if (done === 0 && shots === 0) fail(`Cannot get close enough to the ${name} at ${posStr(cell)}, and you have no bow and arrows to shoot it. If it sits in a hole or in water, stand on the block beside the hole and try again, or wall it off and leave it.`);
+        if (done === 0 && shots === 0) {
+          const bow = countItem(bot, "bow") > 0;
+          fail(`Cannot get close enough to the ${name} at ${posStr(cell)}, and ${bow ? "you have a bow but NO ARROWS (16 for 14 coins at the Trading Post)" : "you have no bow and arrows to shoot it"}. It is on a ledge, a roof or behind a wall you cannot walk to. Do not try again from here: either get arrows and shoot it, or leave it and do other work; it will come to you or burn at sunrise.`);
+        }
         await sleep(30);
         if (!target.isValid) break;
         return `Hit the ${name} ${done} times; it is now out of reach at ${posStr(cell)} (knocked back or over the edge) and still alive.`;
@@ -1197,6 +1200,34 @@ function cachedTrees(bot) {
   return treeCache.value;
 }
 
+/** What the loot sitting in its spawners would sell for right now: { items, coins }. */
+function spawnerWorth() {
+  let items = 0;
+  let worth = 0;
+  for (const sp of spawnerList("#bot")) {
+    for (const [item, amount] of Object.entries(sp.loot ?? {})) {
+      const n = Math.floor(amount);
+      items += n;
+      const price = sellPrice(item);
+      if (price) worth += Math.floor(n / price[0]) * price[1];
+    }
+  }
+  return { items, coins: worth };
+}
+
+/**
+ * Jobs that can be worked on now, most certain first: open contracts, loot waiting in
+ * spawners, then missions that never depend on luck or on monsters turning up.
+ */
+function availableJobs(result) {
+  const jobs = result.contracts.map((c) => ({ title: c.title, how: c.how, progress: c.progress, coins: c.coins }));
+  const loot = spawnerWorth();
+  if (loot.coins >= 20) jobs.splice(Math.min(1, jobs.length), 0, { title: "Sell what your spawners made", how: "spawner with action sell and no position sells the loot of every spawner you own from where it stands.", progress: `${loot.items} items waiting`, coins: loot.coins });
+  for (const m of result.open) if (m.anytime) jobs.push({ title: m.title, how: m.how, progress: m.progress, coins: m.coins });
+  for (const m of result.open) if (!m.anytime && jobs.length < 6) jobs.push({ title: m.title, how: m.how, progress: m.progress, coins: m.coins });
+  return jobs.slice(0, 6);
+}
+
 function checkMissions(bot) {
   const here = botCell(bot);
   const news = [];
@@ -1233,13 +1264,15 @@ function worldLine(bot) {
     const ready = Object.values(sp.loot ?? {}).reduce((n, v) => n + Math.floor(v), 0);
     return `${sp.kind} x${sp.n} at (${sp.key}) holding ${ready} items`;
   });
+  const loot = spawnerWorth();
+  if (loot.coins >= 20) spawners.push(`TOTAL ${loot.items} items waiting, worth about ${loot.coins} coins right now: spawner with action sell (no position) sells it all from here`);
   return `Other islands (floor y=${island?.origin?.y ?? 64}; go_to walks there once a bridge exists, build_bridge makes one): ${parts.join("; ") || "none yet"}. Armor worn: ${armorText(bot)}. Your spawners: ${spawners.join("; ") || "none"}.`;
 }
 
 function missions(bot) {
   const { result } = checkMissions(bot);
   const lines = result.open.map((m) => `- ${m.title} [${m.progress}] ${m.how} Reward ${m.coins} coins.`);
-  return `Coins: ${coins("#bot")}. ${contractsText(result.contracts)}\nMissions finished ${result.done}/${result.total}. They can be done in any order; the reward is paid by the game the moment the check passes.\n${lines.join("\n") || "All missions are done."}`;
+  return `Coins: ${coins("#bot")}. ${contractsText(result.contracts, result.overtime)}\nMissions finished ${result.done}/${result.total}. They can be done in any order; the reward is paid by the game the moment the check passes.\n${lines.join("\n") || "All missions are done."}`;
 }
 
 // ---------- shelter: a routine in code, because a model placing 70 blocks one by one gets it wrong ----------
@@ -1599,7 +1632,8 @@ export async function runAction(method, args) {
       const b = peekBot();
       if (b) {
         const result = evaluateMissions(b, "#bot", true, { trees: cachedTrees(b) });
-        extra = { coins: coins("#bot"), missions: missionsText(result, 5), progress: progressScore("#bot"), nextJob: result.contracts[0] ?? result.open[0] ?? null };
+        const jobs = availableJobs(result);
+        extra = { coins: coins("#bot"), missions: missionsText(result, 5), progress: progressScore("#bot"), jobs, nextJob: jobs[0] ?? null };
       }
     } catch {
       // only for the web page

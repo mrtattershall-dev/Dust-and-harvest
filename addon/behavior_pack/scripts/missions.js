@@ -62,13 +62,13 @@ const MISSIONS = [
   { id: "spawners10", title: "Factory floor", how: "Own 10 placed spawners (stacked counts).", coins: 250, check: (c) => n(c.spawners, 10) },
   { id: "spawners25", title: "Magnate", how: "Own 25 placed spawners.", coins: 600, check: (c) => n(c.spawners, 25) },
   { id: "golem", title: "Iron works", how: "Own an iron golem spawner.", coins: 400, check: (c) => n(c.golems, 1) },
-  { id: "builder", title: "Master builder", how: "Place 2000 blocks with build_structure and build_bridge.", coins: 250, bot: true, check: (c) => n(c.stat("placed"), 2000) },
+  { id: "builder", title: "Master builder", how: "Place 2000 blocks with build_structure and build_bridge (harvest_generator with deposit false gives the cobblestone).", coins: 250, bot: true, anytime: true, check: (c) => n(c.stat("placed"), 2000) },
   { id: "towers4", title: "Skyline", how: "Finish 4 towers.", coins: 250, bot: true, check: (c) => n(builds(c, "tower"), 4) },
   { id: "diamond", title: "Diamond edge", how: "Own a diamond pickaxe.", coins: 200, check: (c) => n(c.have("diamond_pickaxe"), 1) },
   { id: "contracts10", title: "Reliable", how: "Complete 10 daily contracts.", coins: 150, check: (c) => n(c.stat("contracts"), 10) },
   { id: "contracts40", title: "Pillar of the market", how: "Complete 40 daily contracts.", coins: 500, check: (c) => n(c.stat("contracts"), 40) },
   { id: "rich5k", title: "Fortune", how: "Earn 5000 coins in total.", coins: 300, check: (c) => n(c.earned, 5000) },
-  { id: "rich20k", title: "Empire", how: "Earn 20000 coins in total.", coins: 1000, check: (c) => n(c.earned, 20000) },
+  { id: "rich20k", title: "Empire", how: "Earn 20000 coins in total (sell spawner loot, cobblestone, crops, whatever is in demand).", coins: 1000, anytime: true, check: (c) => n(c.earned, 20000) },
 ];
 
 // Daily contracts: three small paid jobs, new every day, measured from the counters the game keeps.
@@ -89,9 +89,15 @@ const CONTRACTS_PER_DAY = 3;
 
 const dayNumber = (now = Date.now()) => Math.floor(now / 86400000);
 
-function todaysContracts(isBot, day) {
-  const pool = CONTRACTS.filter((c) => isBot || c.human);
-  let seed = (day * 2654435761) >>> 0;
+// When the day's three are done there is overtime: another three, at 60% pay, up to this many extra rounds.
+const OVERTIME_ROUNDS = 4;
+const OVERTIME_PAY = 0.6;
+
+function todaysContracts(isBot, day, round = 0, avoid = []) {
+  let pool = CONTRACTS.filter((c) => isBot || c.human);
+  const fresh = pool.filter((c) => !avoid.includes(c.id));
+  if (fresh.length >= CONTRACTS_PER_DAY) pool = fresh; // overtime does not repeat the round just finished
+  let seed = ((day * 2654435761) ^ (round * 40503)) >>> 0;
   const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const left = [...pool];
   const out = [];
@@ -103,38 +109,49 @@ function todaysContracts(isBot, day) {
 function evaluateContracts(player, key, isBot) {
   const a = account(key);
   const day = dayNumber();
-  const today = todaysContracts(isBot, day);
-  if (a.contracts?.day !== day) {
-    // A new day: progress counts from where each counter stands now.
-    a.contracts = { day, base: Object.fromEntries(today.map((c) => [c.id, stat(key, c.stat)])), done: [] };
+  const start = (round, avoid) => {
+    const set = todaysContracts(isBot, day, round, avoid);
+    a.contracts = { day, round, ids: set.map((c) => c.id), base: Object.fromEntries(set.map((c) => [c.id, stat(key, c.stat)])), done: [] };
     markDirty();
-  }
+  };
+  // A new day: progress counts from where each counter stands now.
+  if (a.contracts?.day !== day || !Array.isArray(a.contracts.ids)) start(0, []);
   const completed = [];
   const open = [];
-  for (const c of today) {
-    if (a.contracts.done.includes(c.id)) continue;
+  const pay = (c) => (a.contracts.round > 0 ? Math.max(5, Math.round(c.coins * OVERTIME_PAY)) : c.coins);
+  for (const id of a.contracts.ids) {
+    const c = CONTRACTS.find((x) => x.id === id);
+    if (!c || a.contracts.done.includes(c.id)) continue;
     const progress = Math.max(0, stat(key, c.stat) - (a.contracts.base[c.id] ?? 0));
     if (progress >= c.need) {
       a.contracts.done.push(c.id);
       a.stats.contracts = (a.stats.contracts ?? 0) + 1;
       markDirty();
-      const balance = addCoins(key, c.coins);
-      completed.push(`contract "${c.title}" (+${c.coins} coins, balance ${balance})`);
+      const balance = addCoins(key, pay(c));
+      completed.push(`contract "${c.title}" (+${pay(c)} coins, balance ${balance})`);
       try {
-        world.sendMessage(`§6Contract done:§r ${player.name} finished "${c.title}" §e+${c.coins} coins`);
+        world.sendMessage(`§6Contract done:§r ${player.name} finished "${c.title}" §e+${pay(c)} coins`);
       } catch {
         // chat is best effort
       }
     } else {
-      open.push({ id: c.id, title: c.title, how: c.how, coins: c.coins, progress: `${progress}/${c.need}` });
+      open.push({ id: c.id, title: c.title, how: c.how, coins: pay(c), progress: `${progress}/${c.need}` });
     }
   }
-  return { completed, open };
+  // All done: overtime, so there is always paid work.
+  if (open.length === 0 && a.contracts.round < OVERTIME_ROUNDS) {
+    start(a.contracts.round + 1, a.contracts.ids);
+    for (const id of a.contracts.ids) {
+      const c = CONTRACTS.find((x) => x.id === id);
+      open.push({ id: c.id, title: c.title, how: c.how, coins: pay(c), progress: `0/${c.need}` });
+    }
+  }
+  return { completed, open, overtime: a.contracts.round > 0 };
 }
 
-export function contractsText(open) {
-  if (open.length === 0) return "Today's contracts: all done. New ones tomorrow.";
-  return "Today's contracts (new every day, paid on the spot):\n" + open.map((c) => `- ${c.title} [${c.progress}] ${c.how} Pays ${c.coins} coins.`).join("\n");
+export function contractsText(open, overtime = false) {
+  if (open.length === 0) return "Today's contracts: all done, overtime included. New ones tomorrow.";
+  return `Today's contracts (${overtime ? "overtime round: the day's three are done, these pay a little less" : "new every day, paid on the spot"}):\n` + open.map((c) => `- ${c.title} [${c.progress}] ${c.how} Pays ${c.coins} coins.`).join("\n");
 }
 
 /**
@@ -233,19 +250,19 @@ export function evaluateMissions(player, key, isBot, extra) {
         // chat is best effort
       }
     } else {
-      open.push({ id: m.id, title: m.title, how: m.how, coins: m.coins, progress });
+      open.push({ id: m.id, title: m.title, how: m.how, coins: m.coins, progress, anytime: Boolean(m.anytime) });
     }
   }
   const contracts = evaluateContracts(player, key, isBot);
   completed.push(...contracts.completed);
-  return { completed, open, contracts: contracts.open, done: a.done.length, total: MISSIONS.filter((m) => isBot || !m.bot).length };
+  return { completed, open, contracts: contracts.open, overtime: contracts.overtime, done: a.done.length, total: MISSIONS.filter((m) => isBot || !m.bot).length };
 }
 
 /** A short text of the next few missions. */
 export function missionsText(result, count = 4) {
   const lines = result.open.slice(0, count).map((m) => `- ${m.title} [${m.progress}] ${m.how} Reward ${m.coins} coins.`);
   const more = result.open.length - Math.min(count, result.open.length);
-  return `${contractsText(result.contracts ?? [])}\nMissions finished ${result.done}/${result.total}.${lines.length ? "\n" + lines.join("\n") : " All done!"}${more > 0 ? `\n(${more} more after these.)` : ""}`;
+  return `${contractsText(result.contracts ?? [], result.overtime)}\nMissions finished ${result.done}/${result.total}.${lines.length ? "\n" + lines.join("\n") : " All done!"}${more > 0 ? `\n(${more} more after these.)` : ""}`;
 }
 
 /** Record that a player stood on a place for the first time. Returns the place title, or "". */
