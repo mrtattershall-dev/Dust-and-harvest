@@ -92,6 +92,11 @@ try {
   await command(`give ${bot} wooden_hoe 1`);
   await command(`give ${bot} wheat_seeds 2`);
   await command(`give ${bot} bone_meal 16`);
+  try {
+    await until("the items to arrive", async () => (await has("wooden_hoe")) && (await has("bone_meal")), 20000);
+  } catch {
+    // checked below
+  }
   check("Console items reach the AI player's inventory", (await has("wooden_hoe")) && (await has("bone_meal")), await status());
 
   await group("Farming", async () => {

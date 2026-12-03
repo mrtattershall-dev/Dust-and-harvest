@@ -287,6 +287,62 @@ try {
     check("The stores line shows the banked goods", /main chest holds [^\n]*oak_log x[45]/.test(seen), seen.split("\n").find((l) => l.startsWith("Stores:")) ?? "");
   });
 
+  await group("Recovery", async () => {
+    await command("time set 1000");
+    await command("kill @e[family=monster]");
+    let seen = (await act("observe", { radius: 2 })).text;
+    check("The observation lists today's contracts", /Today's contracts \(new every day, paid on the spot\):\n- /.test(seen), seen.split("\n").filter((l) => /contract|Pays/.test(l)).join(" | ") || seen.slice(0, 300));
+
+    // Typed results.
+    let r = await act("move_to", { x: 30, y: 65, z: 30 });
+    check("A failure names its kind", !r.ok && r.kind === "no_path" && /FAILED \(no_path\)/.test(r.text), `${r.kind} | ${r.text}`);
+    await give("oak_log", 1);
+    r = await act("craft", { item: "oak_planks", count: 4 });
+    check("A result says what changed in the pockets", r.ok && /Changed: [^\n]*\+oak_planks x4[^\n]*-oak_log x1/.test(r.text), r.text);
+
+    // After a death: a kit from the chest.
+    r = await act("put_in_chest", { x: 5, y: 65, z: 1, item: "stone_pickaxe" });
+    await command(`clear ${bot}`);
+    r = await act("kit", {}, 120000);
+    const now = await status();
+    check("kit takes a pickaxe, food and blocks out of the main chest and says what is missing", r.ok && /stone_pickaxe x1/.test(now) && /cobblestone x16/.test(now) && /STILL MISSING: a sword/.test(r.text), `${r.text.split("\n")[0]}\n${now}`);
+
+    // The main chest is destroyed and another one stands elsewhere.
+    await command("setblock 5 65 1 air");
+    await command("setblock 5 65 2 chest");
+    await sleep(500);
+    r = await act("wait", { seconds: 1 });
+    seen = (await act("observe", { radius: 2 })).text;
+    check("When the main chest is gone, the nearest chest becomes the main chest", /The main chest is now the chest at \(5,65,2\)/.test(r.text) && /main chest \(5,65,2\)/.test(seen), `${r.text.split("\n")[0]} | ${seen.split("\n")[1]}`);
+
+    // The generator's walls are broken and its water and lava run loose.
+    for (const p of ["1 64 2", "4 64 2", "5 64 1", "4 63 1"]) await command(`setblock ${p} air`);
+    await sleep(4000);
+    r = await act("wait", { seconds: 1 });
+    check("A leaking generator is noticed and its walls rebuilt before the next action", /generator was leaking water or lava; its walls were rebuilt/.test(r.text), r.text.split("\n").slice(0, 3).join(" | "));
+    const walls = (await act("scan", { from: [0, 63, 0], to: [6, 64, 3] })).text;
+    check("The walls are stone again and both sources are in place", /cobblestone \[\d+\]:[^\n]*y=63:[^|]*z=1 x=4[^\n]*y=64:[^\n]*z=1 x=5/.test(walls) && /water\(source\) \[\d+\]: y=64: z=1 x=1/.test(walls) && /lava\(source\) \[1\]: y=64: z=1 x=4/.test(walls), walls);
+    const spawnNow = /spawn \((-?\d+),(-?\d+),(-?\d+)\)/.exec((await act("observe", { radius: 2 })).text);
+    check("The respawn point is no longer the spot beside the generator", Boolean(spawnNow) && !(spawnNow[1] === "2" && spawnNow[3] === "2"), `spawn ${spawnNow?.slice(1, 4)}`);
+    await sleep(8000);
+    r = await act("harvest_generator", { count: 4, deposit: false }, 200000);
+    check("The repaired generator makes cobblestone", r.ok && /\+[4-9]/.test(r.text), r.text);
+    await act("put_in_chest", { x: 5, y: 65, z: 2, item: "cobblestone" });
+    seen = (await act("observe", { radius: 2 })).text;
+    const spawn = /spawn \((-?\d+),(-?\d+),(-?\d+)\)/.exec(seen);
+    await command(`kill ${bot}`);
+    await sleep(3000);
+    try {
+      await until("it to come back to life", async () => /health 20\/20/.test(await status()), 30000);
+    } catch {
+      // checked below
+    }
+    const back = /You are at \((-?\d+),(-?\d+),(-?\d+)\), health (\d+)/.exec(await status());
+    check("After dying it comes back to life at the safe respawn point", Boolean(spawn) && Boolean(back) && Math.abs(Number(back[1]) - Number(spawn[1])) <= 1 && Math.abs(Number(back[3]) - Number(spawn[3])) <= 1 && Number(back[4]) === 20, `spawn ${spawn?.slice(1, 4)} | ${await status()}`);
+    r = await act("kit", {}, 120000);
+    check("And one kit call later it carries blocks again", r.ok && /cobblestone x\d+/.test(await status()), `${r.text.split("\n")[0]} | ${await status()}`);
+  });
+
   await group("Night", async () => {
     backend.agent.defending = true;
     await give("cobblestone", 9);

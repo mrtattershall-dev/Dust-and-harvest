@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Journal } from "./journal.js";
-import { autonomousInstruction, joinInstruction, lowBlocksInstruction, systemPrompt, taskMessage } from "./prompt.js";
+import { autonomousInstruction, joinInstruction, lowBlocksInstruction, stallInstruction, systemPrompt, taskMessage } from "./prompt.js";
+import { addLesson, dropLesson, expireLessons, lessonLines, normaliseLessons, replaceLesson, upvoteLesson } from "./lessons.js";
 import { AnthropicProvider } from "./providers/anthropic.js";
 import { OpenAICompatibleProvider } from "./providers/openai.js";
 import { readManual } from "./manual.js";
@@ -55,7 +56,10 @@ export class Agent {
     }
     // Memory files written by older versions lack the newer lists.
     for (const [key, value] of Object.entries(emptyMemory())) if (typeof this.memory[key] !== typeof value || Array.isArray(this.memory[key]) !== Array.isArray(value)) this.memory[key] = value;
+    this.memory.lessons = normaliseLessons(this.memory.lessons);
     this.defending = false;
+    this.lastStatus = ""; // the last "You are at ..." line seen: position and inventory
+    this.failedCalls = new Map(); // call signature -> { status, why }: calls that failed and have not been worth repeating since
     this.world = null; // coins and missions as last reported by the game, for the web page
     this.shelteredForNight = false;
     this.idleStreak = 0; // own-play tasks in a row that changed nothing
@@ -303,7 +307,10 @@ export class Agent {
         }
         this.shelteredForNight = false;
         this.world = { coins: reply.coins, missions: reply.missions };
-        this.tasks.push({ instruction: autonomousInstruction({ alone, night: Boolean(reply.night), shelter: Boolean(reply.island?.shelter), solo: Boolean(this.config.get("solo")) }), sender: "" });
+        const stalled = this.#stalled();
+        if (stalled) this.log("info", `Stall check: nothing measurable changed in the last ${stalled} sessions. Cautious lessons are set aside and a job is named.`);
+        const base = autonomousInstruction({ alone, night: Boolean(reply.night), shelter: Boolean(reply.island?.shelter), solo: Boolean(this.config.get("solo")) });
+        this.tasks.push({ instruction: stalled ? stallInstruction({ sessions: stalled, job: reply.nextJob, base }) : base, sender: "", stalled: Boolean(stalled) });
         this.#pump();
       })
       .catch(() => {});
@@ -315,6 +322,8 @@ export class Agent {
     while (this.tasks.length > 0) {
       const task = this.tasks.shift();
       this.current = { ...task, inbox: [], stop: false, changed: 0 };
+      this.failedCalls.clear();
+      const before = await this.#progress();
       let outcome;
       try {
         outcome = await this.#runTask(this.current);
@@ -323,7 +332,15 @@ export class Agent {
         this.log("error", outcome);
         await this.say(error.playerMessage ?? `I had to stop: ${error.message}`);
       }
-      this.memory.recent.push({ instruction: task.sender ? task.instruction : `(${task.label ?? "playing on my own"})`, outcome: String(outcome).slice(0, 300) });
+      // What the game measured, next to what the model said: coins earned, missions, and counted work.
+      const after = await this.#progress();
+      const gain = before !== null && after !== null ? after - before : null;
+      const measured = gain === null ? "" : gain > 0 ? ` [measured by the game: progress +${gain}]` : " [measured by the game: NOTHING that counts changed]";
+      if (!task.sender && !task.label && gain !== null) {
+        this.memory.gains = [...(this.memory.gains ?? []), gain].slice(-6);
+        this.log("info", `Session result measured by the game: progress ${gain > 0 ? "+" + gain : "unchanged"}.`);
+      }
+      this.memory.recent.push({ instruction: task.sender ? task.instruction : `(${task.label ?? "playing on my own"})`, outcome: String(outcome).slice(0, 300) + measured });
       this.memory.recent = this.memory.recent.slice(-6);
       this.#saveMemory();
       if (task.sender) this.idleStreak = 0;
@@ -332,6 +349,24 @@ export class Agent {
     }
     this.working = false;
     this.lastAuto = Date.now();
+  }
+
+  /** The game's own progress number (coins earned, missions, counted work), or null if it cannot be read. */
+  async #progress() {
+    try {
+      const reply = await this.link.rpc("ping", {}, 8000);
+      return typeof reply.progress === "number" ? reply.progress : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** How many of its own sessions in a row achieved nothing measurable (0 if fewer than three). */
+  #stalled() {
+    const gains = this.memory.gains ?? [];
+    let run = 0;
+    for (let i = gains.length - 1; i >= 0 && gains[i] <= 0; i--) run++;
+    return run >= 3 ? run : 0;
   }
 
   #saveMemory() {
@@ -356,9 +391,14 @@ export class Agent {
       throw Object.assign(error, { playerMessage: `My AI model is not set up: ${error.message}` });
     }
 
+    const expired = expireLessons(this.memory.lessons);
+    if (expired.length) {
+      this.log("info", `Cautious lessons that were never confirmed have expired: ${expired.map((l) => `"${l.text.slice(0, 70)}"`).join("; ")}`);
+      this.#saveMemory();
+    }
     const system = systemPrompt({ botName: this.config.get("botName"), solo: Boolean(this.config.get("solo")) });
     const observation = (await this.link.rpc("observe", {}, 20000)).text;
-    let input = { text: taskMessage({ instruction: task.instruction, sender: task.sender, notes: this.memory.notes, recent: this.memory.recent, lessons: this.memory.lessons, failures: this.memory.failures, projects: this.memory.projects, self: this.memory.self, journal: this.journal.latest(8), observation }) };
+    let input = { text: taskMessage({ instruction: task.instruction, sender: task.sender, notes: this.memory.notes, recent: this.memory.recent, lessons: lessonLines(this.memory.lessons, { withoutAvoid: Boolean(task.stalled) }), failures: this.memory.failures, projects: this.memory.projects, self: this.memory.self, journal: this.journal.latest(8), observation }) };
     const maxSteps = Math.max(3, this.config.get("maxStepsPerTask"));
 
     for (let step = 1; step <= maxSteps; step++) {
@@ -444,20 +484,28 @@ export class Agent {
       return { id: call.id, content: "Remembered." };
     }
     if (call.name === "project") return { id: call.id, ...this.#project(args) };
-    if (call.name === "add_lesson") {
-      const lesson = String(args.lesson ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
-      if (!lesson) return { id: call.id, content: "add_lesson needs a lesson.", isError: true };
-      if (!this.memory.lessons.includes(lesson)) this.memory.lessons.push(lesson);
-      this.memory.lessons = this.memory.lessons.slice(-20);
-      this.#saveMemory();
-      this.log("info", `Lesson recorded: ${lesson}`);
-      return { id: call.id, content: `Lesson saved (${this.memory.lessons.length} of at most 20; the oldest are dropped).` };
+    if (call.name === "lesson" || call.name === "add_lesson") {
+      const action = call.name === "add_lesson" ? "add" : String(args.action ?? "add");
+      const text = String(args.text ?? args.lesson ?? "");
+      const result = action === "add" ? addLesson(this.memory.lessons, text) : action === "replace" ? replaceLesson(this.memory.lessons, args.id, text) : action === "upvote" ? upvoteLesson(this.memory.lessons, args.id) : action === "drop" ? dropLesson(this.memory.lessons, args.id) : { ok: false, text: 'action must be "add", "replace", "upvote" or "drop".' };
+      if (result.ok) {
+        this.#saveMemory();
+        this.log("info", `Lessons: ${result.text.slice(0, 200)}`);
+      }
+      return { id: call.id, content: result.text, isError: !result.ok };
     }
     if (call.name === "say") {
       await this.say(String(args.message ?? ""));
       return { id: call.id, content: "Said in chat." };
     }
 
+    // The same call, on the same state, that failed a moment ago will fail again: say so instead of trying.
+    const signature = `${call.name} ${JSON.stringify(args)}`;
+    const earlier = REPEATABLE.has(call.name) ? undefined : this.failedCalls.get(signature);
+    if (earlier && earlier.status === this.lastStatus) {
+      this.log("fail", `Refused a repeat of ${call.name}: nothing has changed since it failed.`);
+      return { id: call.id, content: `REFUSED: this exact call failed a moment ago and nothing has changed since (same position, same inventory). It failed with: ${earlier.why}\nDo something different: change the position, get the missing item, or pick another job.`, isError: true };
+    }
     try {
       let reply = await this.link.rpc(call.name, args);
       if (reply.needsApproval && this.config.get("solo")) {
@@ -476,6 +524,10 @@ export class Agent {
       }
       const text = String(reply.text ?? "");
       this.log(reply.ok ? "result" : "fail", text.length > 500 ? text.slice(0, 500) + "…" : text);
+      const status = text.split("\n").reverse().find((l) => l.startsWith("You are at ")) ?? "";
+      if (status) this.lastStatus = status;
+      if (reply.ok) this.failedCalls.delete(signature);
+      else if (reply.kind !== "interrupted") this.failedCalls.set(signature, { status: this.lastStatus, why: text.split("\n").find((l) => l.startsWith("FAILED")) ?? text.split("\n")[0] });
       if (!reply.ok) this.#noteFailure(call.name, args, text);
       else if (this.current && !READ_ONLY.has(call.name)) this.current.changed++;
       return { id: call.id, content: text || (reply.ok ? "Done." : "Failed."), isError: !reply.ok };
@@ -515,8 +567,9 @@ export class Agent {
 
   /** Remember what recently went wrong, so the next task does not walk into the same wall. */
   #noteFailure(name, args, text) {
+    if (/^FAILED \(interrupted\)|Stopped by the player/.test(String(text))) return; // an interruption teaches nothing
     const what = `${name} ${JSON.stringify(args).slice(0, 100)}`;
-    const entry = { what, why: String(text).split("\n")[0].slice(0, 200) };
+    const entry = { what, why: (String(text).split("\n").find((l) => l.startsWith("FAILED")) ?? String(text).split("\n")[0]).slice(0, 200) };
     this.memory.failures = this.memory.failures.filter((f) => f.what !== what);
     this.memory.failures.push(entry);
     this.memory.failures = this.memory.failures.slice(-8);
@@ -550,7 +603,7 @@ export class Agent {
       approval: this.approval?.question ?? "",
       notes: this.memory.notes,
       recent: this.memory.recent,
-      lessons: this.memory.lessons,
+      lessons: this.memory.lessons.map((l) => l.text),
       projects: this.memory.projects,
       self: this.memory.self,
       journal: this.journal.latest(12),
@@ -566,11 +619,14 @@ export class Agent {
   }
 }
 
+/** Calls whose result depends on time or on things that move, so a repeat is not pointless. */
+const REPEATABLE = new Set(["observe", "attack", "wait", "wait_for_day", "sleep_in_bed", "farm", "spawner", "market", "missions", "auction", "buy", "sell", "harvest_generator", "take_shelter", "leave_shelter", "come_to_player", "give_to_player", "chop_tree", "kit", "bank", "light_area"]);
+
 /** Actions that only look; a task made of these alone changed nothing. */
 const READ_ONLY = new Set(["observe", "look_in_chest", "wait", "wait_for_day", "move_to", "come_to_player", "go_to", "missions", "market", "auction"]);
 
 
-const emptyMemory = () => ({ notes: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {} });
+const emptyMemory = () => ({ notes: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {}, gains: [] });
 
 /** "3 days ago" from an ISO time. */
 function ago(iso) {

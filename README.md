@@ -130,6 +130,7 @@ npm start
 
 ```bash
 node server/test-farming.mjs   # the seasonal farming rules on their own, no server needed (a second)
+node server/test-agent.mjs     # lessons, refusing pointless repeats, the stall check: no server or model needed (5 seconds)
 npm run verify:chores      # real server: stores line, generator speed, tree felling, farm, seasons and seed mixes, banking, night with a bed (no AI cost, about 10 minutes)
 npm run verify:world       # real server: islands, market, missions, bridge, tower, wall, portal, armor, bow, bed (no AI cost, about 12 minutes)
 npm run verify:abilities   # real server: farming, buckets, smelting, eating, fighting, trees, shelter, night, away (no AI cost, about 5 minutes)
@@ -148,7 +149,7 @@ Cannot yet: travel through the Nether portal, fishing, breeding animals, voice, 
 
 ## The wider world: islands, missions, the market
 
-**Islands.** Besides the home island there are seven places, all at the same height, listed with coordinates in the AI's every look-around and by `!places` in chat:
+**Islands.** Besides the home island there are eight places, all at the same height, listed with coordinates in the AI's every look-around and by `!places` in chat:
 
 | Place | Where | What it is for |
 |---|---|---|
@@ -159,10 +160,11 @@ Cannot yet: travel through the Nether portal, fishing, breeding animals, voice, 
 | Ore Rock | 58 north, past the post | coal, iron, copper, gold, redstone, lapis, a little diamond; the ore grows back |
 | Jungle Isle | 70 south-east | jungle tree, bamboo, melons, cocoa |
 | Mushroom Isle | 65 south-west | mycelium, mushrooms, bowls |
+| Farm Fields | 35 south-west | 20×20 of grass over dirt 5 deep, a pond, a chest with a hoe and bone meal: room for a real farm and for foraging seeds |
 
 They are islands built from each biome's blocks, not real biome regions (Bedrock scripts cannot change a biome). They are added to an existing world the first time the server starts with this version; nothing already built is replaced. Everyone has to bridge to them; the AI does it with one routine.
 
-**Missions.** 30 goals, from "plant two saplings" to "build a castle", each checked by the game from the world itself and paid in coins the moment it is true. The AI and each human have their own progress. A few (shelter, tower, hall, wall, portal, saplings) can only be earned by the AI, because the proof is what its building routines record.
+**Missions.** 49 goals, from "plant two saplings" through "build a castle" to "earn 20000 coins", plus three daily contracts, each checked by the game from the world itself and paid in coins the moment it is true. The AI and each human have their own progress. A few (shelter, tower, hall, wall, portal, saplings) can only be earned by the AI, because the proof is what its building routines record.
 
 **The market.** Coins show on the right of the screen. The Trading Post has three parts:
 
@@ -212,6 +214,16 @@ The AI buys, places, stacks, collects from and sells from its own spawners with 
 - **The AI's farming.** `farm tend` plants what suits the season, keeps the last two seeds of every established crop, plants at most two mixes a round, and keeps wrong-season seeds out of the ground. Mixes and spawners show under their own names in its inventory and in chests.
 
 Only crops the game already has are used. Tomatoes, corn or peppers would need new blocks, items and artwork in a resource pack that every phone downloads on joining; that is a separate piece of work.
+
+**Never stuck, never idle.** Added after the AI finished all 30 missions and then spent a day dying and waiting for help:
+
+- **A progress check the model cannot argue with.** The game keeps one number that only rises when something real happens (coins earned, missions and contracts, blocks built, crops, cobblestone, kills). It is measured around every session and written next to the model's own summary. Three of its own sessions in a row with nothing measured trigger a stall alert: its cautious lessons are set aside for the next session and it is given one named job.
+- **Lessons with rules.** At most 12, each with an id and votes. A lesson that repeats an old one is refused; a lesson that only says what to avoid expires after a day and a half unless it proves right again; a lesson may never say to stop playing or wait for a human.
+- **Results with a type.** A failed action says what kind of failure it was (`no_path`, `missing_item`, ...) and every action says what changed in its pockets. The same call on the same state is refused instead of being tried again.
+- **Recovery.** `kit` takes a working set out of the main chest in one call. The Trading Post always sells stone and iron tools, a bow, a shield, iron armor and bread, so coins always buy a way back. The main chest follows the real chest if the old one is destroyed. The respawn point moves to safe ground if it ends up beside water or lava. The generator rebuilds its own walls if they are broken.
+- **More to do.** 19 long-game missions after the first 30, and three daily contracts that change every day and pay 25 to 60 coins.
+
+`POST /local/rpc` on the backend (this machine only) runs one game action directly, for maintenance: for example `{"method":"repair_home","args":{"ground":true}}` mends the generator and restores the home island's floor, and `{"method":"scan","args":{"from":[x,y,z],"to":[x,y,z]}}` lists every block in a box.
 
 **Chores and stores.** `farm` lays out a farm (water hole, farmland, sowing) and tends it (harvest, replant, sow) in one call each; `chop_tree` fells a tree leaves-first and replants; `bank` puts everything but a working kit in the main chest. Every look-around carries a Stores line (what the chest holds, how many uses each tool has left, how full its pockets are), so it does not spend steps checking.
 

@@ -96,7 +96,7 @@ export const spawnerAt = (pos) => {
   return sp ? settle(sp) : undefined;
 };
 
-export const spawnersOwned = (ownerKey) => Object.values(all()).reduce((n, sp) => n + (sp.owner === ownerKey ? sp.n : 0), 0);
+export const spawnersOwned = (ownerKey, kind) => Object.values(all()).reduce((n, sp) => n + (sp.owner === ownerKey && (!kind || sp.kind === kind) ? sp.n : 0), 0);
 
 /** Record a freshly placed spawner block. */
 export function registerSpawner(pos, kind, ownerKey, ownerName) {

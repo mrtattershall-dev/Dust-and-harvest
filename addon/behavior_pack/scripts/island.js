@@ -74,6 +74,117 @@ export function coverGenerator(dim, generator) {
   return placed;
 }
 
+const LIQUID = /water|lava/;
+const typeOf = (dim, p) => {
+  try {
+    return dim.getBlock(p)?.typeId ?? "";
+  } catch {
+    return "";
+  }
+};
+const holds = (dim, p) => {
+  const id = typeOf(dim, p);
+  return id !== "" && id !== "minecraft:air" && !LIQUID.test(id);
+};
+const at = (p, dx, dy, dz) => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
+const same = (a, b) => a.x === b.x && a.y === b.y && a.z === b.z;
+
+/**
+ * Is the generator leaking? True when its standing notch is flooded or any
+ * wall that should hold the water or the lava in is missing.
+ */
+export function generatorLeaks(dim, g) {
+  if (!g) return false;
+  if (typeOf(dim, g.water) === "") return false; // not loaded: cannot tell
+  return basinWalls(g).some((p) => !holds(dim, p)) || (g.stand && LIQUID.test(typeOf(dim, g.stand)));
+}
+
+/** Every cell that must be solid for the generator to hold its liquids. */
+function basinWalls(g) {
+  const inside = [g.water, g.hole, at(g.hole, 0, -1, 0), g.cobble, g.lava, ...(g.stand ? [g.stand] : [])];
+  const walls = [];
+  const need = (p) => {
+    if (!inside.some((c) => same(c, p)) && !walls.some((c) => same(c, p))) walls.push(p);
+  };
+  const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const cell of [g.water, g.hole, at(g.hole, 0, -1, 0), g.lava, ...(g.stand ? [g.stand] : [])]) for (const [dx, dz] of sides) need(at(cell, dx, 0, dz));
+  for (const cell of [g.water, at(g.hole, 0, -1, 0), g.cobble, g.lava, ...(g.stand ? [g.stand] : [])]) need(at(cell, 0, -1, 0));
+  return walls;
+}
+
+/**
+ * Put the generator back in working order: walls around the water, the hole
+ * and the lava, both sources in place, the standing notch open, the lid on.
+ * Returns how many blocks were changed. Leaves a working generator alone.
+ */
+export async function repairGenerator(dim, g) {
+  let changed = 0;
+  for (const p of basinWalls(g)) {
+    if (holds(dim, p)) continue;
+    dim.setBlockType(p, "minecraft:cobblestone");
+    changed++;
+  }
+  // The cells that carry liquid or air must not be plugged.
+  for (const p of [g.hole, at(g.hole, 0, -1, 0)]) {
+    if (holds(dim, p)) {
+      dim.setBlockType(p, "minecraft:air");
+      changed++;
+    }
+  }
+  if (g.stand) {
+    for (const p of [g.stand, at(g.stand, 0, 1, 0)]) {
+      if (typeOf(dim, p) !== "minecraft:air") {
+        dim.setBlockType(p, "minecraft:air");
+        changed++;
+      }
+    }
+  }
+  const source = (p) => {
+    try {
+      return dim.getBlock(p)?.permutation.getState("liquid_depth") === 0;
+    } catch {
+      return false;
+    }
+  };
+  if (!(/water/.test(typeOf(dim, g.water)) && source(g.water))) {
+    dim.runCommand(`setblock ${g.water.x} ${g.water.y} ${g.water.z} flowing_water`);
+    changed++;
+    await sleep(40);
+  }
+  if (!(/lava/.test(typeOf(dim, g.lava)) && source(g.lava))) {
+    // The cell where cobblestone forms must be clear so the two can meet.
+    if (holds(dim, g.cobble)) dim.setBlockType(g.cobble, "minecraft:air");
+    dim.runCommand(`setblock ${g.lava.x} ${g.lava.y} ${g.lava.z} flowing_lava`);
+    changed++;
+  }
+  changed += coverGenerator(dim, g);
+  return changed;
+}
+
+/**
+ * Give the home island its ground back: every cell of the original footprint
+ * that is air or liquid becomes grass (two layers), and stray liquid sources
+ * on it are removed. The generator's own cells are left alone.
+ */
+export function refillHome(dim, island) {
+  const { x: ox, y: oy, z: oz } = island.origin;
+  const g = island.generator;
+  const keep = g ? [g.water, g.hole, at(g.hole, 0, -1, 0), g.cobble, g.lava, ...(g.stand ? [g.stand] : [])] : [];
+  let changed = 0;
+  for (let dx = 0; dx < 6; dx++) {
+    for (let dz = 0; dz < 6; dz++) {
+      if (dx >= 3 && dz >= 3) continue;
+      for (const [dy, type] of [[-1, "dirt"], [0, "grass_block"]]) {
+        const p = { x: ox + dx, y: oy + dy, z: oz + dz };
+        if (keep.some((c) => same(c, p)) || holds(dim, p)) continue;
+        dim.setBlockType(p, "minecraft:" + type);
+        changed++;
+      }
+    }
+  }
+  return changed;
+}
+
 /** Create the islands. The top (grass) layer of the main island is at y=64. */
 export async function createIsland(kit) {
   const dim = overworld();

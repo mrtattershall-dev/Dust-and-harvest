@@ -25,14 +25,17 @@ const SELL = {
 // Always on sale. item -> [lot size, coins charged per lot]
 const STAPLES = {
   torch: [16, 10], coal: [4, 8], bone_meal: [8, 8], wheat_seeds: [4, 6], oak_sapling: [1, 10], dirt: [4, 10],
-  iron_ingot: [1, 14], arrow: [16, 14], bed: [1, 30],
+  iron_ingot: [1, 14], arrow: [16, 14], bed: [1, 30], bread: [4, 8],
+  // Getting back on your feet after a death should never depend on luck: tools, weapons and armor are always here.
+  stone_pickaxe: [1, 6], stone_sword: [1, 5], iron_pickaxe: [1, 45], iron_sword: [1, 30], bow: [1, 30], shield: [1, 30],
+  iron_helmet: [1, 70], iron_chestplate: [1, 110], iron_leggings: [1, 100], iron_boots: [1, 60],
 };
 
 // The shelf: a few of these are on sale each hour.
 const SHELF = {
   carrot: [2, 8], potato: [2, 8], birch_sapling: [1, 15], spruce_sapling: [1, 15], jungle_sapling: [1, 15], cherry_sapling: [1, 20],
   grass_block: [1, 8], sand: [8, 8], gravel: [8, 8], glass: [8, 10], flint: [2, 6], feather: [4, 8],
-  string: [4, 10], leather: [4, 12], white_wool: [3, 15], bow: [1, 30], shield: [1, 30],
+  string: [4, 10], leather: [4, 12], white_wool: [3, 15], cooked_beef: [4, 12], diamond_pickaxe: [1, 400], diamond_sword: [1, 260],
   bucket: [1, 45], water_bucket: [1, 55], lava_bucket: [1, 150], obsidian: [2, 30],
   flint_and_steel: [1, 24], redstone: [8, 12], ender_pearl: [1, 40], golden_apple: [1, 80], diamond: [1, 120],
   chicken_spawn_egg: [1, 60], sheep_spawn_egg: [1, 70], cow_spawn_egg: [1, 80],
@@ -45,7 +48,8 @@ const CATEGORY = {
   Spawners: Object.keys(SPAWNER_KINDS).map(spawnerItemName),
   Building: ["dirt", "grass_block", "sand", "gravel", "glass", "obsidian", "torch", "bed"],
   Farming: ["wheat_seeds", "bone_meal", "carrot", "potato", "oak_sapling", "birch_sapling", "spruce_sapling", "jungle_sapling", "cherry_sapling", "chicken_spawn_egg", "sheep_spawn_egg", "cow_spawn_egg"],
-  Gear: ["iron_ingot", "arrow", "bow", "shield", "bucket", "water_bucket", "lava_bucket", "flint_and_steel", "golden_apple"],
+  Gear: ["stone_pickaxe", "stone_sword", "iron_pickaxe", "iron_sword", "bow", "arrow", "shield", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "diamond_pickaxe", "diamond_sword", "iron_ingot", "bucket", "water_bucket", "lava_bucket", "flint_and_steel", "golden_apple"],
+  Food: ["bread", "cooked_beef"],
   Materials: ["coal", "flint", "feather", "string", "leather", "white_wool", "redstone", "ender_pearl", "diamond"],
 };
 

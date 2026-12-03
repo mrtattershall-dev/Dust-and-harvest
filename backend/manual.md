@@ -112,6 +112,7 @@ Always keep at least one grass block alive: grass spreads to neighbouring dirt o
 - Ore Rock (mine): north beyond the Trading Post, about 58 blocks from home, 30 from the post. A stone mound full of ore: coal, iron and copper need a stone pickaxe; gold, redstone and diamond need an iron one. The ore grows back slowly, so it is a mine that never runs out. Chest: torches, coal, bread.
 - Jungle Isle (jungle): south-east, about 70 blocks. A jungle tree, bamboo, melon blocks. Chest: jungle saplings, cocoa, bamboo, melon seeds.
 - Mushroom Isle (mushroom): south-west, about 65 blocks. Mycelium and mushrooms. Chest: mushrooms and bowls (mushroom stew = bowl + one of each).
+- Farm Fields (fields): south-west, about 35 blocks from home. A flat field 20 by 20, grass on top and dirt 5 deep, with a 2 by 2 pond in the middle and a chest (hoe, bone meal, wheat seeds). This is where a real farm goes: farm with action make beside the pond, count up to 64. Its 400 grass blocks are also the best place to forage: bone meal on grass, break what grows, keep the Seed Mixes.
 - Reaching one: bank what you do not need, carry cobblestone (one per block of distance, plus a few), stand at the home edge nearest the island, build_bridge with its name. If you run out it says how many are left; fetch more and call it again from anywhere. Then go_to. Empty the chest and carry it home in one trip.
 - Order that pays: Trading Post (free), Forest (saplings, seeds, bone meal), Ore Rock from the post (iron), Frost (water, carrots), Sand (obsidian), then the far two.
 - Bridges are dark and narrow: monsters spawn on them and knock you off. Cross by day, put a torch every 6 blocks when you can (light_area while standing on it), and widen the ones you use most (build_bridge with width 2 starts a new wider line).
@@ -138,11 +139,21 @@ Always keep at least one grass block alive: grass spreads to neighbouring dirt o
 - Because the store fills up after 6 hours, visit them at least that often, and stack rather than spread: one block to visit instead of five.
 - pick_up gives the whole stack back as items if you want to move it. Nobody else can open or take your spawners.
 
+## recovery: After a death, or with nothing
+- kit takes a working set out of the main chest: best pickaxe and sword, armor, bow, shield, arrows, food, 16 cobblestone, torches. It lists what is still missing.
+- The Trading Post always sells what gets you going again: stone_pickaxe 6, stone_sword 5, bread x4 for 8, bow 30, shield 30, arrow x16 for 14, iron_pickaxe 45, iron_sword 30, iron helmet 70, chestplate 110, leggings 100, boots 60, a bed 30.
+- Keep a spare pickaxe, a sword, food and 16 cobblestone in the main chest at all times, so a death costs one walk and nothing more. bank leaves a kit on you; kit puts one back.
+- If the main chest is destroyed or you make a better one, name the new one with remember_place "main chest": bank, kit and the Stores line follow it.
+- The respawn point moves by itself to safe ground if the old one ends up beside water or lava. The generator mends its own walls if they are broken and has a stone lid; if you see water or lava loose at home, look again after a minute, it drains once the walls are back.
+- Skeletons: a sword alone loses to two of them in the open. Wear iron armor, hold a shield, shoot back with a bow, or fight from a doorway where only one can see you.
+
 ## missions: Missions
 - The game measures each mission from the world: what is in your inventory and main chest, where you have stood, what you have built with build_shelter and build_structure, what you have sold, monsters you killed. It pays coins the moment the measure passes and says MISSION COMPLETE in the next tool result.
 - observe shows the next four; the missions tool shows all with progress like [32/64].
 - They run from survival (saplings, pickaxe, 64 cobblestone, shelter, sword), through trade and light, the islands, iron and armor, to the grand works: a wall, a tower, a hall, a lit Nether portal, a castle (2 towers + a hall + a wall).
 - Any order is fine. Take the cheap safe ones first; they fund the expensive ones.
+- After the first thirty come the long-game missions: full iron armor, an arsenal (bow, shield, arrows), 64 food stored, 100 crops harvested, every island visited, 50 and 150 monsters killed, 10 and 25 spawners, an iron golem spawner, 2000 blocks built, 4 towers, a diamond pickaxe, 10 and 40 contracts, 5000 and 20000 coins earned.
+- Daily contracts: three small jobs picked each day (128 cobblestone, 10 lots sold, 4 monsters, 12 crops, 150 blocks built, 10 logs, 20 grass plants, 16 smelted, 60 spawner items, 8 torches), each paying 25 to 60 coins. They are counted from the moment the day starts and reset every day. They are always there when nothing else is.
 
 ## combat: Fighting, armor and defence
 - Armor first: every piece cuts the damage you take. Anything wearable in your inventory is put on by itself. Leather needs cows; iron comes from Ore Rock (smelt raw_iron) or the post.

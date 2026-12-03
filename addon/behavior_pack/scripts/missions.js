@@ -4,6 +4,7 @@
 import { world, EquipmentSlot } from "@minecraft/server";
 import { account, addCoins, markDirty, stat } from "./ledger.js";
 import { spawnersOwned } from "./spawners.js";
+import { labelOf } from "./labels.js";
 import { getProp, short } from "./util.js";
 
 const island = () => getProp("skyai:island", undefined);
@@ -45,14 +46,115 @@ const MISSIONS = [
   { id: "castle", title: "Castle", how: "Finish 2 towers, a hall and a wall.", coins: 300, bot: true, check: (c) => n(Math.min(builds(c, "tower"), 2) + Math.min(builds(c, "hall"), 1) + Math.min(builds(c, "wall"), 1), 4) },
   { id: "spawners", title: "Industrialist", how: "Own 5 placed spawners (stacked counts).", coins: 150, check: (c) => n(c.spawners, 5) },
   { id: "tycoon", title: "Tycoon", how: "Earn 1000 coins in total.", coins: 100, check: (c) => n(c.earned, 1000) },
+
+  // The long game: what there is to do once the first thirty are behind you.
+  { id: "ironclad", title: "Ironclad", how: "Wear iron armor (or better) in all four slots.", coins: 150, check: (c) => n(c.ironWorn, 4) },
+  { id: "arsenal", title: "Arsenal", how: "Own a bow, a shield and 32 arrows.", coins: 80, check: (c) => n(Math.min(c.have("bow"), 1) + Math.min(c.have("shield") + c.shieldWorn, 1) + (c.have("arrow") >= 32 ? 1 : 0), 3) },
+  { id: "granary", title: "Granary", how: "Hold 64 pieces of food (pockets plus the main chest).", coins: 100, check: (c) => n(FOOD.concat(["cooked_chicken", "cooked_beef", "beetroot"]).reduce((sum, f) => sum + c.have(f), 0), 64) },
+  { id: "harvest100", title: "Four seasons", how: "Harvest 100 ripe crops from your farm.", coins: 150, bot: true, check: (c) => n(c.stat("harvested"), 100) },
+  { id: "orchard", title: "Orchard", how: "Have 5 saplings planted and growing at home.", coins: 60, bot: true, check: (c) => (c.trees ? n(c.trees.planted, 5) : [false, "?"]) },
+  { id: "everywhere", title: "Seven islands", how: "Stand on every island: market, sand, forest, frost, mine, jungle, mushroom.", coins: 150, check: (c) => n(["market", "sand", "forest", "frost", "mine", "jungle", "mushroom"].filter((id) => c.reached(id)).length, 7) },
+  { id: "fields", title: "Greener pastures", how: "Reach the Farm Fields, south-west of home (build_bridge with place fields).", coins: 60, check: (c) => flag(c.reached("fields")) },
+  { id: "fieldfarm", title: "Breaking ground", how: "Lay out a farm on the Farm Fields (farm with action make beside the pond there).", coins: 80, bot: true, check: (c) => flag(c.farmOnFields) },
+  { id: "seedbank", title: "Seed bank", how: "Hold 32 seeds and Seed Mixes in all (pockets plus the main chest). Bone meal on a grass block grows grass; breaking it gives them: farm with action forage.", coins: 80, check: (c) => n(c.haveWhere((id) => /_seeds$|_seed_mix$/.test(id)), 32) },
+  { id: "hunter50", title: "Night watch", how: "Kill 50 monsters.", coins: 150, check: (c) => n(c.stat("kills"), 50) },
+  { id: "hunter150", title: "Scourge of the night", how: "Kill 150 monsters.", coins: 300, check: (c) => n(c.stat("kills"), 150) },
+  { id: "spawners10", title: "Factory floor", how: "Own 10 placed spawners (stacked counts).", coins: 250, check: (c) => n(c.spawners, 10) },
+  { id: "spawners25", title: "Magnate", how: "Own 25 placed spawners.", coins: 600, check: (c) => n(c.spawners, 25) },
+  { id: "golem", title: "Iron works", how: "Own an iron golem spawner.", coins: 400, check: (c) => n(c.golems, 1) },
+  { id: "builder", title: "Master builder", how: "Place 2000 blocks with build_structure and build_bridge.", coins: 250, bot: true, check: (c) => n(c.stat("placed"), 2000) },
+  { id: "towers4", title: "Skyline", how: "Finish 4 towers.", coins: 250, bot: true, check: (c) => n(builds(c, "tower"), 4) },
+  { id: "diamond", title: "Diamond edge", how: "Own a diamond pickaxe.", coins: 200, check: (c) => n(c.have("diamond_pickaxe"), 1) },
+  { id: "contracts10", title: "Reliable", how: "Complete 10 daily contracts.", coins: 150, check: (c) => n(c.stat("contracts"), 10) },
+  { id: "contracts40", title: "Pillar of the market", how: "Complete 40 daily contracts.", coins: 500, check: (c) => n(c.stat("contracts"), 40) },
+  { id: "rich5k", title: "Fortune", how: "Earn 5000 coins in total.", coins: 300, check: (c) => n(c.earned, 5000) },
+  { id: "rich20k", title: "Empire", how: "Earn 20000 coins in total.", coins: 1000, check: (c) => n(c.earned, 20000) },
 ];
+
+// Daily contracts: three small paid jobs, new every day, measured from the counters the game keeps.
+// `human` marks the ones a human player's counters can measure too.
+const CONTRACTS = [
+  { id: "quarry", title: "Quarry order", how: "Harvest 128 cobblestone from the generator (harvest_generator).", stat: "cobble", need: 128, coins: 30 },
+  { id: "trade", title: "Market day", how: "Sell 10 lots at the Trading Post or straight from spawners.", stat: "sold", need: 10, coins: 30, human: true },
+  { id: "guard", title: "Night guard", how: "Kill 4 monsters.", stat: "kills", need: 4, coins: 45, human: true },
+  { id: "reap", title: "Harvest time", how: "Harvest 12 ripe crops (farm with action tend).", stat: "harvested", need: 12, coins: 40 },
+  { id: "raise", title: "Raise the walls", how: "Place 150 blocks with build_structure or build_bridge.", stat: "placed", need: 150, coins: 60 },
+  { id: "timber", title: "Timber", how: "Cut 10 logs with chop_tree.", stat: "logs", need: 10, coins: 30 },
+  { id: "forage", title: "Forager", how: "Break 20 wild grass plants (farm with action forage).", stat: "foraged", need: 20, coins: 30 },
+  { id: "smelter", title: "Smelter", how: "Smelt 16 items in a furnace.", stat: "smelted", need: 16, coins: 30 },
+  { id: "rounds", title: "Collection round", how: "Collect 60 items from your spawners (spawner with action collect).", stat: "loot", need: 60, coins: 35 },
+  { id: "lamplighter", title: "Lamplighter", how: "Place 8 torches.", stat: "torches", need: 8, coins: 25, human: true },
+];
+const CONTRACTS_PER_DAY = 3;
+
+const dayNumber = (now = Date.now()) => Math.floor(now / 86400000);
+
+function todaysContracts(isBot, day) {
+  const pool = CONTRACTS.filter((c) => isBot || c.human);
+  let seed = (day * 2654435761) >>> 0;
+  const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const left = [...pool];
+  const out = [];
+  while (out.length < Math.min(CONTRACTS_PER_DAY, pool.length)) out.push(left.splice(Math.floor(random() * left.length), 1)[0]);
+  return out;
+}
+
+/** Check today's contracts for one player, paying the ones just finished. Returns { completed: [text], open: [...] }. */
+function evaluateContracts(player, key, isBot) {
+  const a = account(key);
+  const day = dayNumber();
+  const today = todaysContracts(isBot, day);
+  if (a.contracts?.day !== day) {
+    // A new day: progress counts from where each counter stands now.
+    a.contracts = { day, base: Object.fromEntries(today.map((c) => [c.id, stat(key, c.stat)])), done: [] };
+    markDirty();
+  }
+  const completed = [];
+  const open = [];
+  for (const c of today) {
+    if (a.contracts.done.includes(c.id)) continue;
+    const progress = Math.max(0, stat(key, c.stat) - (a.contracts.base[c.id] ?? 0));
+    if (progress >= c.need) {
+      a.contracts.done.push(c.id);
+      a.stats.contracts = (a.stats.contracts ?? 0) + 1;
+      markDirty();
+      const balance = addCoins(key, c.coins);
+      completed.push(`contract "${c.title}" (+${c.coins} coins, balance ${balance})`);
+      try {
+        world.sendMessage(`§6Contract done:§r ${player.name} finished "${c.title}" §e+${c.coins} coins`);
+      } catch {
+        // chat is best effort
+      }
+    } else {
+      open.push({ id: c.id, title: c.title, how: c.how, coins: c.coins, progress: `${progress}/${c.need}` });
+    }
+  }
+  return { completed, open };
+}
+
+export function contractsText(open) {
+  if (open.length === 0) return "Today's contracts: all done. New ones tomorrow.";
+  return "Today's contracts (new every day, paid on the spot):\n" + open.map((c) => `- ${c.title} [${c.progress}] ${c.how} Pays ${c.coins} coins.`).join("\n");
+}
+
+/**
+ * One number that only goes up when something real was achieved: coins earned,
+ * missions and contracts finished, and every counted unit of work. Used to
+ * tell an agent that is busy from one that is getting somewhere.
+ */
+export function progressScore(key) {
+  const a = account(key);
+  let score = a.earned + 50 * a.done.length;
+  for (const name of ["kills", "sold", "harvested", "placed", "cobble", "logs", "foraged", "smelted", "loot", "torches", "contracts", "bought", "spawners_placed", "slept"]) score += a.stats[name] ?? 0;
+  return score + a.reached.length * 20;
+}
 
 function containerCount(container, predicate) {
   let total = 0;
   if (!container) return 0;
   for (let i = 0; i < container.size; i++) {
     const item = container.getItem(i);
-    if (item && predicate(short(item.typeId))) total += item.amount;
+    if (item && predicate(labelOf(item))) total += item.amount;
   }
   return total;
 }
@@ -70,9 +172,17 @@ function context(player, key, isBot, extra) {
     }
   }
   let worn = 0;
+  let ironWorn = 0;
+  let shieldWorn = 0;
   try {
     const eq = player.getComponent("minecraft:equippable");
-    for (const slot of [EquipmentSlot.Head, EquipmentSlot.Chest, EquipmentSlot.Legs, EquipmentSlot.Feet]) if (eq?.getEquipment(slot)) worn++;
+    for (const slot of [EquipmentSlot.Head, EquipmentSlot.Chest, EquipmentSlot.Legs, EquipmentSlot.Feet]) {
+      const item = eq?.getEquipment(slot);
+      if (!item) continue;
+      worn++;
+      if (/^minecraft:(iron|diamond|netherite)_/.test(item.typeId)) ironWorn++;
+    }
+    if (eq?.getEquipment(EquipmentSlot.Offhand)?.typeId === "minecraft:shield") shieldWorn = 1;
   } catch {
     // unknown
   }
@@ -82,7 +192,11 @@ function context(player, key, isBot, extra) {
     trees: extra?.trees,
     earned: a.earned,
     spawners: spawnersOwned(key),
+    golems: spawnersOwned(key, "iron_golem"),
+    farmOnFields: Boolean(isl?.farm?.water && isl?.places?.fields && Math.abs(isl.farm.water.x - isl.places.fields.x) <= 10 && Math.abs(isl.farm.water.z - isl.places.fields.z) <= 10),
     worn,
+    ironWorn,
+    shieldWorn,
     haveWhere,
     have: (item) => haveWhere((id) => id === item),
     stat: (name) => stat(key, name),
@@ -122,14 +236,16 @@ export function evaluateMissions(player, key, isBot, extra) {
       open.push({ id: m.id, title: m.title, how: m.how, coins: m.coins, progress });
     }
   }
-  return { completed, open, done: a.done.length, total: MISSIONS.filter((m) => isBot || !m.bot).length };
+  const contracts = evaluateContracts(player, key, isBot);
+  completed.push(...contracts.completed);
+  return { completed, open, contracts: contracts.open, done: a.done.length, total: MISSIONS.filter((m) => isBot || !m.bot).length };
 }
 
 /** A short text of the next few missions. */
 export function missionsText(result, count = 4) {
   const lines = result.open.slice(0, count).map((m) => `- ${m.title} [${m.progress}] ${m.how} Reward ${m.coins} coins.`);
   const more = result.open.length - Math.min(count, result.open.length);
-  return `Missions finished ${result.done}/${result.total}.${lines.length ? "\n" + lines.join("\n") : " All done!"}${more > 0 ? `\n(${more} more after these.)` : ""}`;
+  return `${contractsText(result.contracts ?? [])}\nMissions finished ${result.done}/${result.total}.${lines.length ? "\n" + lines.join("\n") : " All done!"}${more > 0 ? `\n(${more} more after these.)` : ""}`;
 }
 
 /** Record that a player stood on a place for the first time. Returns the place title, or "". */

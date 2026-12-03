@@ -55,6 +55,7 @@ async function placeCells(bot, item, cells, started, afterLayer) {
         try {
           await placeOne(bot, using, cell, false);
           placed++;
+          bump("#bot", "placed");
         } catch (e) {
           if (!(e instanceof ActionError) || !bot.isValid || /Stopped by the player/.test(e.message)) throw e;
           error = e.message;
@@ -424,6 +425,22 @@ async function spawner(bot, args) {
     const carried = Object.entries(carriedSpawners(bot)).map(([kind, stacks]) => `${kind} x${stacks.reduce((n, s) => n + s.amount, 0)}`);
     return `Your placed spawners: ${mine.length ? "\n" + mine.map((sp) => "- " + describe(sp.key, sp)).join("\n") : "none."}\nIn your inventory, not placed: ${carried.join(", ") || "none"}.\nKinds sold at the Trading Post: ${Object.entries(SPAWNER_KINDS).map(([kind, def]) => `${kind}_spawner ${def.price}c`).join(", ")}.`;
   }
+  // collect and sell work on every spawner of yours (or every one of a kind) when no position is given.
+  if ((action === "collect" || action === "sell") && ![args.x, args.y, args.z].every((v) => typeof v === "number")) {
+    const kind = args.kind ? String(args.kind).replace(/_spawner$/, "") : undefined;
+    const mine = spawnerList("#bot").filter((sp) => !kind || sp.kind === kind);
+    if (mine.length === 0) fail(`You have no ${kind ? kind + " " : ""}spawner placed. Use spawner with action list.`);
+    const lines = [];
+    for (const sp of mine) {
+      try {
+        lines.push(`${sp.kind} at (${sp.key}): ${await spawner(bot, { action, ...sp.pos })}`);
+      } catch (e) {
+        if (!(e instanceof ActionError) || !bot.isValid || /Stopped by the player/.test(e.message)) throw e;
+        lines.push(`${sp.kind} at (${sp.key}): ${e.message}`);
+      }
+    }
+    return lines.join("\n");
+  }
   const pos = toPos(args);
   if (action === "place") {
     const kind = String(args.kind ?? "").replace(/_spawner$/, "");
@@ -455,6 +472,7 @@ async function spawner(bot, args) {
   if (action === "collect") {
     const taken = takeLoot(pos);
     for (const [item, n] of taken) giveItem(bot, item, n);
+    bump("#bot", "loot", taken.reduce((sum, [, n]) => sum + n, 0));
     return taken.length ? `Collected ${taken.map(([item, n]) => `${item} x${n}`).join(", ")}.` : "Nothing to collect yet: it has not made a whole item since last time.";
   }
   if (action === "sell") {

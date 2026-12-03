@@ -17,6 +17,7 @@ export const PLACE_DEFS = [
   { id: "mine", title: "Ore Rock", dx: 2, dz: -58, half: 4, what: "a stone mound with coal, iron, copper, gold, redstone, lapis and a little diamond. The ore grows back slowly. Iron needs a stone pickaxe, gold/redstone/diamond an iron one" },
   { id: "jungle", title: "Jungle Isle", dx: 50, dz: 48, half: 4, what: "a jungle tree, bamboo, melons, and a chest with cocoa and jungle saplings" },
   { id: "mushroom", title: "Mushroom Isle", dx: -46, dz: 46, half: 3, what: "mycelium and mushrooms, and a chest with bowls for stew" },
+  { id: "fields", title: "Farm Fields", dx: -25, dz: 24, half: 10, what: "a 20 by 20 field of grass over dirt 5 blocks deep, with a pond in the middle: room for a real farm, and 400 grass blocks to use bone meal on for Seed Mixes. A chest by the pond holds a hoe and bone meal" },
 ];
 
 const getIslandRecord = () => getProp("skyai:island", undefined);
@@ -84,7 +85,22 @@ function moundCells(cx, y, cz) {
   return cells;
 }
 
+/** Farm Fields: 20 x 20, grass on top of four layers of dirt, a 2 x 2 pond in the middle. Only fills empty space. */
+async function buildFields(dim, cx, y, cz) {
+  for (let dy = -4; dy <= 0; dy++) {
+    for (let dx = -10; dx <= 9; dx++) {
+      for (let dz = -10; dz <= 9; dz++) {
+        if (isAir(dim, cx + dx, y + dy, cz + dz)) trySet(dim, cx + dx, y + dy, cz + dz, dy === 0 ? "grass_block" : "dirt");
+      }
+      if (dx % 5 === 0) await sleep(1); // 2000 blocks: spread over a few seconds so the server does not stall
+    }
+  }
+  for (const [dx, dz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) trySet(dim, cx + dx, y, cz + dz, "water");
+  fillChest(dim, { x: cx + 2, y: y + 1, z: cz }, [["wooden_hoe", 1], ["bone_meal", 16], ["wheat_seeds", 4]]);
+}
+
 const BUILDERS = {
+  fields: buildFields,
   market(dim, cx, y, cz) {
     body(dim, cx, y, cz, 3, "stone_bricks", "stone");
     trySet(dim, cx, y + 1, cz, "emerald_block");

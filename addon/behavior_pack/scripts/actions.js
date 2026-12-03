@@ -14,10 +14,10 @@ import { describeIngredients, fuelValue, getRecipe, matchesIngredient, recipeNam
 import { add, center, dist, fail, posStr, setProp, short, sleep, toPos, ActionError } from "./util.js";
 import { describePlayer } from "./watch.js";
 import { EXTRA_ACTIONS } from "./build.js";
-import { coverGenerator } from "./island.js";
+import { coverGenerator, generatorLeaks, refillHome, repairGenerator } from "./island.js";
 import { ROUTINE_ACTIONS } from "./routines.js";
 import { bump, coins, saveLedger } from "./ledger.js";
-import { evaluateMissions, missionsText, noteReached } from "./missions.js";
+import { contractsText, evaluateMissions, missionsText, noteReached, progressScore } from "./missions.js";
 import { marketNews, takeMail } from "./market.js";
 import { spawnerList } from "./spawners.js";
 import { grassFind, isWildGrass, registerCrop, seasonText } from "./seasons.js";
@@ -759,6 +759,7 @@ async function harvestGenerator(bot, args) {
   }
   await sleep(14); // the last drops
   const got = countItem(bot, "cobblestone") - start;
+  if (got > 0) bump("#bot", "cobble", got);
   const lines = [`Broke the generator block ${broken} times; cobblestone in inventory went from ${start} to ${start + got} (+${got}, wanted ${want}).`];
   if (args.deposit !== false && got > 0) {
     const chest = args.chest ? toPos(args.chest) : getIsland().chest;
@@ -788,7 +789,14 @@ function rememberPlace(bot, args) {
   if (!name) fail("remember_place needs a name.");
   island.marks = island.marks ?? {};
   if (args.forget === true) delete island.marks[name];
-  else island.marks[name] = toPos(args);
+  else if (/^main chest$/i.test(name)) {
+    const p = toPos(args);
+    if (!/chest$|barrel$/.test(short(typeAt(bot, p)))) fail(`There is no chest at ${posStr(p)}. Place one first, then name it "main chest".`);
+    island.chest = p;
+    delete island.marks["main chest"];
+    setProp("skyai:island", island);
+    return `The main chest is now ${posStr(p)}. bank, kit and the Stores line use it. ${landmarksText()}`;
+  } else island.marks[name] = toPos(args);
   setProp("skyai:island", island);
   return `Known places updated. ${landmarksText()}`;
 }
@@ -873,7 +881,7 @@ async function smelt(bot, args) {
   const item = short(args.item);
   const result = smeltResult(item);
   if (!result) fail(`${item} cannot be smelted.`);
-  const count = Math.max(1, Math.min(8, Number(args.count) || 1));
+  let count = Math.max(1, Math.min(8, Number(args.count) || 1));
   if (countItem(bot, item) < count) fail(`You only have ${countItem(bot, item)} ${item}.`);
   const at = nearbyBlock(bot, "furnace") ?? nearbyBlock(bot, "lit_furnace");
   if (!at) fail("Smelting needs a furnace within reach. Craft a furnace (8 cobblestone), place it, and stand next to it.");
@@ -885,8 +893,18 @@ async function smelt(bot, args) {
   const fuels = listInventory(bot)
     .filter((e) => fuelValue(e.id) > 0 && short(e.id) !== item && short(e.id) !== "lava_bucket" && !short(e.id).endsWith("_sapling") && (!args.fuel || short(e.id) === short(String(args.fuel))))
     .sort((a, b) => fuelValue(b.id) - fuelValue(a.id));
-  const fuel = fuels.find((f) => f.amount * fuelValue(f.id) >= count);
-  if (!fuel) fail(`Not enough fuel for ${count} ${item}. One kind of fuel must cover it: coal or charcoal smelts 8 each, logs or planks 1.5, sticks or saplings 0.5.`);
+  // Smelt as many as one kind of fuel covers, instead of refusing the whole batch.
+  let fuel = fuels.find((f) => f.amount * fuelValue(f.id) >= count);
+  let asked;
+  if (!fuel && fuels.length > 0) {
+    fuel = fuels.sort((a, b) => b.amount * fuelValue(b.id) - a.amount * fuelValue(a.id))[0];
+    const can = Math.floor(fuel.amount * fuelValue(fuel.id));
+    if (can >= 1) {
+      asked = count;
+      count = can;
+    } else fuel = undefined;
+  }
+  if (!fuel) fail(`No fuel for ${item}. Coal or charcoal smelts 8 each, logs or planks 1.5, sticks 0.5. chop_tree gives logs; the Trading Post sells coal.`);
   const fuelNeeded = Math.ceil(count / fuelValue(fuel.id));
 
   bot.lookAtBlock(at);
@@ -919,7 +937,8 @@ async function smelt(bot, args) {
   }
   const { gained, lost } = diffText(before, inventoryTotals(bot));
   if (done === 0) fail(`The furnace did not smelt anything. Inventory change: ${[...gained.map((g) => "+" + g), ...lost.map((l) => "-" + l)].join(", ") || "none"}.`);
-  return `Smelted in the furnace at ${posStr(at)}: got ${gained.join(", ") || "nothing"}; used ${lost.join(", ")}.`;
+  bump("#bot", "smelted", done);
+  return `Smelted in the furnace at ${posStr(at)}: got ${gained.join(", ") || "nothing"}; used ${lost.join(", ")}.${asked ? ` Only ${count} of the ${asked} asked for: the ${short(fuel.id)} ran out. Bring more fuel for the rest.` : ""}`;
 }
 
 // ---------- fighting ----------
@@ -1185,7 +1204,7 @@ function checkMissions(bot) {
   const title = noteReached("#bot", place);
   if (title) news.push(`You reached ${title} for the first time: ${placeDef(place.id)?.what ?? ""}.`);
   const result = evaluateMissions(bot, "#bot", true, { trees: cachedTrees(bot) });
-  for (const line of result.completed) news.push(`MISSION COMPLETE: ${line}.`);
+  for (const line of result.completed) news.push(/^contract /.test(line) ? `CONTRACT COMPLETE: ${line}.` : `MISSION COMPLETE: ${line}.`);
   for (const note of takeMail("#bot")) news.push(`AUCTION: your ${note}`);
   saveLedger();
   return { news, result };
@@ -1220,7 +1239,7 @@ function worldLine(bot) {
 function missions(bot) {
   const { result } = checkMissions(bot);
   const lines = result.open.map((m) => `- ${m.title} [${m.progress}] ${m.how} Reward ${m.coins} coins.`);
-  return `Coins: ${coins("#bot")}. Missions finished ${result.done}/${result.total}. They can be done in any order; the reward is paid by the game the moment the check passes.\n${lines.join("\n") || "All missions are done."}`;
+  return `Coins: ${coins("#bot")}. ${contractsText(result.contracts)}\nMissions finished ${result.done}/${result.total}. They can be done in any order; the reward is paid by the game the moment the check passes.\n${lines.join("\n") || "All missions are done."}`;
 }
 
 // ---------- shelter: a routine in code, because a model placing 70 blocks one by one gets it wrong ----------
@@ -1428,6 +1447,84 @@ function safetyLine(bot) {
   return `Safety: ${phase}; ${where}; ${monsters} monsters within 24 blocks; ${sword ? "you have a sword" : "you have NO sword"}; ${armor} armor pieces worn; ${torches} torches within 8 blocks; ${hasBed ? `bed at ${posStr(bed)} (wait_for_day or sleep_in_bed skips the night in seconds)` : "no bed"}. Night work: ${fit ? `FIT (you are armed: keep working near home${armor < 2 && torches < 2 ? "; armor and torches would make it safer, get them soon" : ""})` : "NOT fit: you have no sword. Craft one now (stone_sword = 2 cobblestone + 1 stick, wooden_sword = 2 planks + 1 stick), then get on with work"}.`;
 }
 
+/**
+ * The recorded main chest must be a chest. If it was broken or moved, adopt
+ * the one the AI named "main chest", or else the nearest chest to home.
+ */
+export function ensureMainChest(bot) {
+  const island = getIsland();
+  if (!island) return undefined;
+  const isChest = (p) => p && /chest$|barrel$/.test(short(typeAt(bot, p)));
+  if (isChest(island.chest)) return island.chest;
+  let found = isChest(island.marks?.["main chest"]) ? island.marks["main chest"] : undefined;
+  if (!found) {
+    const home = island.spawn;
+    for (let dx = -12; dx <= 12; dx++) {
+      for (let dz = -12; dz <= 12; dz++) {
+        for (let dy = -3; dy <= 6; dy++) {
+          const p = add(home, dx, dy, dz);
+          if (isChest(p) && (!found || dist(p, home) < dist(found, home))) found = p;
+        }
+      }
+    }
+  }
+  if (!found) return undefined;
+  island.chest = found;
+  if (island.marks) delete island.marks["main chest"];
+  setProp("skyai:island", island);
+  addNews(`The main chest is now the chest at ${posStr(found)} (the old one is gone). bank, kit and the Stores line use it.`);
+  return found;
+}
+
+/**
+ * Where a player should come back to life: solid ground, room to stand, and no
+ * liquid beside it. Moves the recorded spawn point if the old one went bad.
+ */
+export function ensureSafeSpawn(bot) {
+  const island = getIsland();
+  if (!island) return;
+  const safe = (p) => {
+    if (!solidAt(bot, add(p, 0, -1, 0)) || solidAt(bot, p) || solidAt(bot, add(p, 0, 1, 0))) return false;
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) if (isLiquidId(typeAt(bot, add(p, dx, dy, dz)))) return false;
+    // Ground on at least three sides, so a first step cannot be off an edge.
+    let ground = 0;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (solidAt(bot, add(p, dx, -1, dz))) ground++;
+    return ground >= 3;
+  };
+  if (safe(island.spawn)) return;
+  const near = island.chest ?? island.spawn;
+  let best;
+  for (let dx = -10; dx <= 10; dx++) {
+    for (let dz = -10; dz <= 10; dz++) {
+      for (let dy = -2; dy <= 3; dy++) {
+        const p = add(near, dx, dy, dz);
+        if (safe(p) && (!best || dist(p, near) < dist(best, near))) best = p;
+      }
+    }
+  }
+  if (!best) return;
+  island.spawn = best;
+  setProp("skyai:island", island);
+  try {
+    bot.setSpawnPoint({ dimension: bot.dimension, x: best.x, y: best.y, z: best.z });
+    bot.dimension.runCommand(`setworldspawn ${best.x} ${best.y} ${best.z}`);
+  } catch {
+    // the record is what the respawn code uses
+  }
+  addNews(`Your respawn point was beside water or lava; it is now ${posStr(best)}, on safe ground.`);
+}
+
+/** Maintenance and self-repair: mend the generator basin; with `ground`, also give the home island its floor back. */
+async function repairHome(bot, args) {
+  const island = getIsland();
+  if (!island?.generator) fail("No generator is recorded.");
+  const fixed = await repairGenerator(bot.dimension, island.generator);
+  const ground = args.ground === true ? refillHome(bot.dimension, island) : 0;
+  await sleep(60);
+  ensureSafeSpawn(bot);
+  return `Generator: ${fixed} blocks put right. Home ground: ${ground} blocks restored. Leaking now: ${generatorLeaks(bot.dimension, island.generator)}.`;
+}
+
 /** Maintenance only (not offered to the AI): every non-air block in a box, as compressed runs. */
 function scan(bot, args) {
   const a = toPos(args.from);
@@ -1456,11 +1553,40 @@ const ACTIONS = {
   observe, move_to: moveTo, come_to_player: comeToPlayer, mine_block: mine, place_block: place, look_in_chest: lookInChest,
   take_from_chest: takeFromChest, put_in_chest: putInChest, craft, harvest_generator: harvestGenerator, wait, say,
   remember_place: rememberPlace, give_to_player: giveToPlayer, emergency_sapling: emergencySapling,
-  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack, missions, scan,
+  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack, missions, scan, repair_home: repairHome,
 };
 
+/** A short machine-readable class for a failure, so the same wall is recognised the second time. */
+function failureKind(message) {
+  const m = String(message);
+  if (/no walkable path|Cannot get within reach|Got stuck while walking|Cannot walk|no walkable way/i.test(m)) return "no_path";
+  if (/You have no |Not enough|You only have|needs? .* in your inventory|ran out of|have none/.test(m)) return "missing_item";
+  if (/needs a crafting table|needs a furnace|needs a hoe|needs water|No bed within reach|need a pickaxe/i.test(m)) return "missing_station_or_tool";
+  if (/already occupied|not clear|in the way|has no solid block next to it|must be empty/.test(m)) return "bad_position";
+  if (/Trading Post|costs .* coins|not on the shelf|does not (buy|sell)/.test(m)) return "trade";
+  if (/No such entity|could not land a hit|Cannot get close enough/.test(m)) return "target";
+  if (/Stopped by the player|interrupted/.test(m)) return "interrupted";
+  if (/died|dead and respawning/i.test(m)) return "death";
+  if (/No known recipe|not a valid item|cannot be smelted|Unknown action|must be/.test(m)) return "bad_request";
+  return "other";
+}
+
+/** What the action did to the pockets, in one line. */
+function changeLine(before, bot) {
+  try {
+    const { gained, lost } = diffText(before, inventoryTotals(bot));
+    if (gained.length + lost.length === 0) return "Changed: nothing in your inventory.";
+    return `Changed: ${[...gained.map((g) => "+" + g), ...lost.map((l) => "-" + l)].join(", ")}.`;
+  } catch {
+    return "";
+  }
+}
+
+// Actions that only look: no inventory line is added to their result.
+const READ_ONLY_ACTIONS = new Set(["missions", "market", "scan", "look_in_chest", "wait", "wait_for_day"]);
+
 // Actions that must not be delayed or padded by the reflexes.
-const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner", "bank", "scan"]);
+const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner", "bank", "scan", "repair_home"]);
 
 /**
  * Run one action. Always resolves to { ok, text } or, for risky actions,
@@ -1471,7 +1597,10 @@ export async function runAction(method, args) {
     let extra = {};
     try {
       const b = peekBot();
-      if (b) extra = { coins: coins("#bot"), missions: missionsText(evaluateMissions(b, "#bot", true, { trees: cachedTrees(b) }), 5) };
+      if (b) {
+        const result = evaluateMissions(b, "#bot", true, { trees: cachedTrees(b) });
+        extra = { coins: coins("#bot"), missions: missionsText(result, 5), progress: progressScore("#bot"), nextJob: result.contracts[0] ?? result.open[0] ?? null };
+      }
     } catch {
       // only for the web page
     }
@@ -1501,6 +1630,18 @@ export async function runAction(method, args) {
   };
   try {
     bot = getBot();
+    try {
+      ensureMainChest(bot);
+      // A leaking generator floods home with water and lava: mend it before anything else.
+      const g = getIsland()?.generator;
+      if (g && method !== "repair_home" && generatorLeaks(bot.dimension, g)) {
+        const n = await repairGenerator(bot.dimension, g);
+        ensureSafeSpawn(bot);
+        addNews(`The generator was leaking water or lava; its walls were rebuilt (${n} blocks). Check the area with observe before walking there: liquid that already escaped takes a little while to drain.`);
+      }
+    } catch {
+      // never let upkeep stop the action
+    }
     const before = takeNews();
     const out = scrambleOut(bot);
     if (out) before.push(out);
@@ -1508,10 +1649,12 @@ export async function runAction(method, args) {
       const ate = await eatIfHungry(bot);
       if (ate) before.push(ate);
     }
+    const pockets = inventoryTotals(bot);
     const text = await handler(bot, args ?? {});
     const news = before.concat(takeNews(), method === "observe" || method === "missions" ? [] : aside());
     saveInventory();
-    const tail = method === "observe" || method === "say" ? "" : "\n" + statusLine(getBot());
+    const quiet = method === "observe" || method === "say" || READ_ONLY_ACTIONS.has(method);
+    const tail = method === "observe" || method === "say" ? "" : (quiet ? "" : "\n" + changeLine(pockets, getBot())) + "\n" + statusLine(getBot());
     return { ok: true, text: (news.length ? news.join("\n") + "\n" : "") + text + tail };
   } catch (e) {
     try {
@@ -1528,7 +1671,7 @@ export async function runAction(method, args) {
     } catch {
       // dead or no island
     }
-    if (e instanceof ActionError) return { ok: false, text: prefix + e.message + tail };
+    if (e instanceof ActionError) return { ok: false, kind: failureKind(e.message), text: `${prefix}FAILED (${failureKind(e.message)}): ${e.message}${tail}` };
     return { ok: false, text: `${prefix}The action "${method}" was interrupted (${e}).${tail}` };
   } finally {
     setBusy(false);

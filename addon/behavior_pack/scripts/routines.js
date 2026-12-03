@@ -6,6 +6,7 @@ import {
   typeAt, useItemOn,
 } from "./actions.js";
 import { isLiquidId, isSource, isWaterId } from "./blocks.js";
+import { bump } from "./ledger.js";
 import { approach, botCell, container, countItem, countLabel, countWhere, diffText, getIsland, inventoryTotals, listInventory, slotOfLabel } from "./bot.js";
 import { CROPS, cropByBlock, MIX_POOLS, MIXES_PER_ROUND, plantable, plantingOrder, rating, SEASON_NAMES, title } from "./farmconfig.js";
 import { isWildGrass, mixName, plantMix, registerCrop, seasonNow, seasonText } from "./seasons.js";
@@ -98,6 +99,7 @@ async function tendFarm(bot, args) {
   for (const p of nearestFirst(bot, ripe)) {
     if (!(await attempt(bot, () => mineOne(bot, p, true)))) continue;
     harvested++;
+    bump("#bot", "harvested");
     // Its own seed goes straight back in, so an established crop keeps itself going.
     const seed = CROPS[p.crop].seed;
     if (countItem(bot, seed) > 0 && (await attempt(bot, () => placeOne(bot, seed, p, false)))) replanted++;
@@ -171,7 +173,7 @@ async function tendFarm(bot, args) {
 /** Lay out a farm: an enclosed water source, farmland around it, and whatever seeds are carried. */
 async function makeFarm(bot, args) {
   const water = toPos(args);
-  const want = Math.max(1, Math.min(24, Number(args.count) || 8));
+  const want = Math.max(1, Math.min(64, Number(args.count) || 8));
   const hoe = listInventory(bot).find((e) => /_hoe$/.test(e.id));
   if (!hoe) fail("A farm needs a hoe: wooden_hoe = 2 planks + 2 sticks at a crafting table.");
   const here = blockAt(bot, water);
@@ -240,7 +242,7 @@ async function forage(bot, args) {
       }
     }
   }
-  if (turf.length === 0 && wild().length === 0) fail("There is no open grass block near you. Bone meal only grows grass on a green grass_block with air above (not on dirt). Go to grass on the home island or Forest Isle; grass spreads from grass blocks onto dirt beside them, and the Trading Post sells grass blocks some hours.");
+  if (turf.length === 0 && wild().length === 0) fail("There is no open grass block near you. Bone meal only grows grass on a green grass_block with air above (not on dirt). The Farm Fields are 400 grass blocks: go_to fields and forage there. Forest Isle and what is left of the home island have some too.");
   const before = inventoryTotals(bot);
   let used = 0;
   let broken = 0;
@@ -248,7 +250,12 @@ async function forage(bot, args) {
     // Spread the bone meal over different patches.
     const spot = nearestFirst(bot, turf).splice(Math.min(round * 3, turf.length - 1), 1)[0];
     if (await attempt(bot, () => useItemOn(bot, { item: "bone_meal", ...spot }))) used++;
-    for (const p of nearestFirst(bot, wild())) if (await attempt(bot, () => mineOne(bot, p, true))) broken++;
+    for (const p of nearestFirst(bot, wild())) {
+      if (await attempt(bot, () => mineOne(bot, p, true))) {
+        broken++;
+        bump("#bot", "foraged");
+      }
+    }
   }
   if (used === 0) for (const p of nearestFirst(bot, wild())) if (await attempt(bot, () => mineOne(bot, p, true))) broken++;
   const { gained } = diffText(before, inventoryTotals(bot));
@@ -313,7 +320,12 @@ async function chopTree(bot, args) {
     return `Broke ${leavesDone} leaves of the ${wood} tree at ${posStr(base)} but got NO sapling, so the trunk was left standing (${trunk.length} logs). Got: ${gained.join(", ") || "nothing"}. ${leavesSkipped} leaves were out of reach. Get a sapling first (another tree's leaves, the chest, the Trading Post), then call chop_tree again.`;
   }
   let logs = 0;
-  for (const p of trunk) if (await attempt(bot, () => mineOne(bot, p, true))) logs++;
+  for (const p of trunk) {
+    if (await attempt(bot, () => mineOne(bot, p, true))) {
+      logs++;
+      bump("#bot", "logs");
+    }
+  }
   // Replant where it stood, and any spare saplings on open soil nearby.
   const sapling = listInventory(bot).map((e) => short(e.id)).find((id) => id === `${wood}_sapling`) ?? listInventory(bot).map((e) => short(e.id)).find((id) => id.endsWith("_sapling"));
   let planted = 0;
@@ -378,4 +390,63 @@ async function bank(bot, args) {
   return `Banked ${stored.join(", ")}. Kept your kit (best pickaxe and sword, bow, arrows, food, torches, 16 cobblestone${keepNames.size ? ", " + [...keepNames].join(", ") : ""}).${full ? " The main chest is FULL and some things stayed in your pockets: craft and place another chest (8 planks)." : ""} The chest now holds: ${totalsText(after)}.`;
 }
 
-export const ROUTINE_ACTIONS = { farm, chop_tree: chopTree, bank };
+/** The opposite of bank: take a working kit out of the main chest. The first thing to do after a death. */
+async function kit(bot) {
+  const island = getIsland();
+  if (!island?.chest) fail("No main chest is recorded. Place a chest and name it with remember_place \"main chest\".");
+  const chest = await openContainer(bot, island.chest);
+  const mine = container(bot);
+  const took = [];
+  const have = (test) => listInventory(bot).some((e) => test(short(e.id)));
+  const takeBest = (kind) => {
+    if (have((id) => id.endsWith("_" + kind))) return;
+    let best;
+    for (let i = 0; i < chest.size; i++) {
+      const item = chest.getItem(i);
+      if (item && short(item.typeId).endsWith("_" + kind) && (best === undefined || tierOf(item.typeId) > tierOf(chest.getItem(best).typeId))) best = i;
+    }
+    if (best === undefined) return;
+    const item = chest.getItem(best);
+    if (!mine.addItem(item)) {
+      chest.setItem(best, undefined);
+      took.push(short(item.typeId));
+    }
+  };
+  const takeUpTo = (test, want, label) => {
+    let left = want - countWhere(bot, (id) => test(short(id)));
+    let moved = 0;
+    for (let i = 0; i < chest.size && left > 0; i++) {
+      const item = chest.getItem(i);
+      if (!item || !test(short(item.typeId))) continue;
+      const n = Math.min(left, item.amount);
+      const moving = item.clone();
+      moving.amount = n;
+      if (mine.addItem(moving)) break;
+      if (n === item.amount) chest.setItem(i, undefined);
+      else {
+        item.amount -= n;
+        chest.setItem(i, item);
+      }
+      left -= n;
+      moved += n;
+    }
+    if (moved) took.push(`${label} x${moved}`);
+  };
+  takeBest("pickaxe");
+  takeBest("sword");
+  for (const piece of ["helmet", "chestplate", "leggings", "boots"]) takeBest(piece);
+  takeUpTo((id) => id === "bow", 1, "bow");
+  takeUpTo((id) => id === "shield", 1, "shield");
+  takeUpTo((id) => id === "arrow", 64, "arrow");
+  takeUpTo((id) => FOOD.has(id) && id !== "golden_apple", 16, "food");
+  takeUpTo((id) => id === "cobblestone", 16, "cobblestone");
+  takeUpTo((id) => id === "torch", 8, "torch");
+  closeContainer(bot);
+  const missing = [];
+  if (!have((id) => id.endsWith("_pickaxe"))) missing.push("a pickaxe (stone_pickaxe is 6 coins at the Trading Post, or 3 cobblestone + 2 sticks)");
+  if (!have((id) => id.endsWith("_sword"))) missing.push("a sword (stone_sword is 5 coins, or 2 cobblestone + 1 stick)");
+  if (!have((id) => FOOD.has(id))) missing.push("food (bread x4 is 8 coins)");
+  return `Kit from the main chest at ${posStr(island.chest)}: ${took.join(", ") || "nothing taken (you already carry it, or the chest has none)"}.${missing.length ? ` STILL MISSING: ${missing.join("; ")}. Coins are for this: go_to market and buy them.` : " You are equipped."}`;
+}
+
+export const ROUTINE_ACTIONS = { farm, chop_tree: chopTree, bank, kit };

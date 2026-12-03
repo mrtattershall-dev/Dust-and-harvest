@@ -15,7 +15,7 @@ import { manualTopics } from "./manual.js";
 
 const obj = (properties, required = []) => ({ type: "object", properties, required });
 const confirm = { type: "boolean", description: "Only when you play solo and the game answered that this exact action is RISKY: send the same call again with confirm true to go ahead on your own judgment." };
-const PLACES = "market (Trading Post), sand, forest, frost, mine (Ore Rock), jungle, mushroom";
+const PLACES = "market (Trading Post), sand, forest, frost, mine (Ore Rock), jungle, mushroom, fields (Farm Fields)";
 
 export const TOOLS = [
   {
@@ -157,7 +157,7 @@ export const TOOLS = [
   },
   {
     name: "farm",
-    description: "Routine for the whole farm in one call. action 'forage': spends bone meal (count, default 2) on green grass blocks near you and breaks the wild grass that grows; some of it drops the current season's Seed Mix (see the Season line in observe). action 'tend' (default): harvests every ripe crop and replants it with its own seed, picks melons, pumpkins and sugar cane, sows empty farmland with the seeds you carry that suit the season (keeping the last 2 of each established crop and keeping wrong-season seeds back), and plants up to two Seed Mixes, each of which becomes one random crop of its season (set bone_meal true to also spend bone meal on growing crops). action 'make': lays out a farm at x,y,z = a ground block you walk on that is at least one block in from every edge: digs the water hole there, fills it from a water_bucket or an ice block you carry, tills up to count (default 8) dirt or grass blocks around it with your hoe, and sows them. Needs a hoe, and water or ice unless a water source is already at that position.",
+    description: "Routine for the whole farm in one call. action 'forage': spends bone meal (count, default 2) on green grass blocks near you and breaks the wild grass that grows; some of it drops the current season's Seed Mix (see the Season line in observe). action 'tend' (default): harvests every ripe crop and replants it with its own seed, picks melons, pumpkins and sugar cane, sows empty farmland with the seeds you carry that suit the season (keeping the last 2 of each established crop and keeping wrong-season seeds back), and plants up to two Seed Mixes, each of which becomes one random crop of its season (set bone_meal true to also spend bone meal on growing crops). action 'make': lays out a farm at x,y,z = a ground block you walk on that is at least one block in from every edge: digs the water hole there, fills it from a water_bucket or an ice block you carry, tills up to count (default 8, at most 64) dirt or grass blocks around it with your hoe, and sows them. Needs a hoe, and water or ice unless a water source is already at that position.",
     parameters: obj({ action: { type: "string", enum: ["tend", "make", "forage"] }, ...xyz, count: { type: "integer", description: "make: farmland blocks wanted, default 8. forage: bone meal to spend, default 2" }, bone_meal: { type: "boolean" }, radius: { type: "integer" } }),
   },
   {
@@ -171,8 +171,13 @@ export const TOOLS = [
     parameters: obj({ keep: { type: "array", items: { type: "string" } } }),
   },
   {
+    name: "kit",
+    description: "Routine: take a working kit out of the main chest in one call: the best pickaxe and sword, armor, bow, shield, arrows, 16 food, 16 cobblestone, 8 torches. The first thing to do after a death or with empty pockets. It tells you what is still missing so you can buy it at the Trading Post.",
+    parameters: obj({}),
+  },
+  {
     name: "missions",
-    description: "List every open mission with its progress as the game itself measures it, and your coins. Missions pay coins the moment their check passes; they can be done in any order. The next few are already shown in every observe.",
+    description: "List today's contracts (three small paid jobs, new every day) and every open mission, with progress as the game itself measures it, and your coins. Missions pay coins the moment their check passes; they can be done in any order. The next few are already shown in every observe.",
     parameters: obj({}),
   },
   {
@@ -236,8 +241,8 @@ export const TOOLS = [
   },
   {
     name: "spawner",
-    description: "Spawners here are loot machines: a placed spawner spawns no mobs, it makes its mob's drops by itself around the clock (also while you are away), up to 6 hours' worth. Buy them at the Trading Post (buy skeleton_spawner etc; market shows prices). action 'list' shows yours, what they hold and what they make per hour; 'place' puts one of kind at x,y,z, or adds to the stack if one of the same kind is already there (a stack multiplies the output; count = how many to add); 'collect' takes the drops into your inventory; 'sell' sells the drops straight from the spawner at the post's current prices, wherever it stands; 'pick_up' takes the whole stack back as items. Kinds: chicken (feathers, chicken), zombie (rotten flesh, some carrots and potatoes), cow (leather, beef), skeleton (bones, arrows), spider (string, spider eyes), creeper (gunpowder), iron_golem (iron ingots).",
-    parameters: obj({ action: { type: "string", enum: ["list", "place", "collect", "sell", "pick_up"] }, kind: { type: "string" }, ...xyz, count: { type: "integer" } }, ["action"]),
+    description: "Spawners here are loot machines: a placed spawner spawns no mobs, it makes its mob's drops by itself around the clock (also while you are away), up to 6 hours' worth. Buy them at the Trading Post (buy skeleton_spawner etc; market shows prices). action 'list' shows yours, what they hold and what they make per hour; 'place' puts one of kind at x,y,z, or adds to the stack if one of the same kind is already there (a stack multiplies the output; count = how many to add); 'collect' takes the drops into your inventory; 'sell' sells the drops straight from the spawner at the post's current prices, wherever it stands (collect and sell with no x,y,z go round every spawner you own); 'pick_up' takes the whole stack back as items. Kinds: chicken (feathers, chicken), zombie (rotten flesh, some carrots and potatoes), cow (leather, beef), skeleton (bones, arrows), spider (string, spider eyes), creeper (gunpowder), iron_golem (iron ingots).",
+    parameters: obj({ action: { type: "string", enum: ["list", "place", "collect", "sell", "pick_up"] }, kind: { type: "string", description: "For place: which kind. For collect and sell without a position: only spawners of this kind." }, ...xyz, count: { type: "integer" } }, ["action"]),
   },
   {
     name: "read_manual",
@@ -245,9 +250,9 @@ export const TOOLS = [
     parameters: obj({ topic: { type: "string" } }, ["topic"]),
   },
   {
-    name: "add_lesson",
-    description: "Record one short lesson you learned the hard way (an approach that failed and what works instead, a spot that is unsafe, a rule of this world). Lessons are shown to you at the start of every later task, so write them as advice to your future self. Keep each under 200 characters; do not record ordinary progress here (use set_notes).",
-    parameters: obj({ lesson: { type: "string" } }, ["lesson"]),
+    name: "lesson",
+    description: "Manage the short list of lessons you leave for your future self (shown with ids and votes at the start of every task; 12 at most). action 'add' saves a new one; 'replace' rewrites lesson id with better text; 'upvote' marks lesson id as having proved right again; 'drop' removes one that turned out wrong or useless. A lesson that repeats an existing one is refused: upvote or replace the old one. Write what to DO differently (what to carry, buy, build, where to stand), under 200 characters. A lesson that only says what to avoid expires in a day and a half unless upvoted. A lesson may never say to stop playing or wait for a human.",
+    parameters: obj({ action: { type: "string", enum: ["add", "replace", "upvote", "drop"] }, id: { type: "integer" }, text: { type: "string" } }, ["action"]),
   },
   {
     name: "wait",

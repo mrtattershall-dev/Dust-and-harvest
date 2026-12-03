@@ -107,6 +107,10 @@ try {
     const ids = ["market", "sand", "forest", "frost", "mine", "jungle", "mushroom"];
     check("All seven places are built and listed in the observation", ids.every((id) => line.includes(`[${id}]`)), line || seen);
     check("The observation shows coins and the next missions", /Coins: \d+\./.test(seen) && /Missions finished \d+\/\d+/.test(seen) && /Reward \d+ coins/.test(seen), seen.split("\n").find((l) => l.startsWith("Coins")) ?? seen);
+    check("The Farm Fields are listed", line.includes("[fields]"), line);
+    const field = (await act("scan", { from: [-35, 60, 14], to: [-16, 65, 33] })).text;
+    const count = (name) => Number(new RegExp(`^${name} \\[(\\d+)\\]`, "m").exec(field)?.[1] ?? 0);
+    check("The Farm Fields are 20 by 20 and 5 deep: 396 grass, 1600 dirt, a 4-block pond and a chest", count("grass_block") === 396 && count("dirt") === 1600 && count("water\\(source\\)") === 4 && count("chest") === 1, field.split("\n").map((l) => l.slice(0, 40)).join(" | "));
     const problems = logText().split("\n").filter((l) => /could not place|failed:|places problem/.test(l));
     check("No island block failed to place", problems.length === 0, problems.slice(0, 3).join("\n"));
   });
@@ -151,7 +155,10 @@ try {
     check("Tools cannot be listed", !r.ok && /only stackable goods/.test(r.text), r.text);
     r = await act("auction", { action: "take_back", id: Number(listed) });
     check("Its own listing can be taken back", r.ok && /Took back/.test(r.text) && (await has("stone")), r.text);
+    r = await act("buy", { item: "stone_sword" });
+    check("Tools are always on sale at the post", r.ok && /Bought stone_sword x1 for 5 coins/.test(r.text) && (await has("stone_sword")), r.text);
     r = await act("missions", {});
+    check("Today's contracts are listed with the missions", /Today's contracts/.test(r.text) && /Pays \d+ coins/.test(r.text), r.text.slice(0, 300));
     check("The mission list shows progress read from the world", r.ok && /Missions finished \d+\/\d+/.test(r.text) && /Stockpile \[8\/64\]/.test(r.text), r.text.slice(0, 400));
   });
 
@@ -307,7 +314,7 @@ try {
     r = await act("spawner", { action: "list" });
     check("Storage stops at six hours of output", /holds bone x144, arrow x144/.test(r.text), r.text.slice(0, 300));
     const before = await coinsNow();
-    r = await act("spawner", { action: "sell", x: 0, y: 65, z: 2 });
+    r = await act("spawner", { action: "sell" }); // no position: every spawner it owns
     const gained = (await coinsNow()) - before;
     check("Loot is sold straight from the spawner for coins", r.ok && /Sold bone x144, arrow x144/.test(r.text) && gained >= 144 / 4 * 6 + 144 / 8 * 4, `${r.text} | gained ${gained}`);
     r = await act("mine_block", { x: 0, y: 65, z: 2 });
