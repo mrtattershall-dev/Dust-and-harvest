@@ -164,7 +164,7 @@ Cannot yet: travel through the Nether portal, fishing, breeding animals, voice, 
 
 They are islands built from each biome's blocks, not real biome regions (Bedrock scripts cannot change a biome). They are added to an existing world the first time the server starts with this version; nothing already built is replaced. Everyone has to bridge to them; the AI does it with one routine.
 
-**Missions.** 49 goals, from "plant two saplings" through "build a castle" to "earn 20000 coins", plus three daily contracts, each checked by the game from the world itself and paid in coins the moment it is true. The AI and each human have their own progress. A few (shelter, tower, hall, wall, portal, saplings) can only be earned by the AI, because the proof is what its building routines record.
+**Missions.** 60 goals, from "plant two saplings" through "build a castle" to "earn 20000 coins", plus three daily contracts, each checked by the game from the world itself and paid in coins the moment it is true. The AI and each human have their own progress. A few (shelter, tower, hall, wall, portal, saplings) can only be earned by the AI, because the proof is what its building routines record.
 
 **The market.** Coins show on the right of the screen. The Trading Post has three parts:
 
@@ -214,6 +214,10 @@ The AI buys, places, stacks, collects from and sells from its own spawners with 
 - **The AI's farming.** `farm tend` plants what suits the season, keeps the last two seeds of every established crop, plants at most two mixes a round, and keeps wrong-season seeds out of the ground. Mixes and spawners show under their own names in its inventory and in chests.
 
 Only crops the game already has are used. Tomatoes, corn or peppers would need new blocks, items and artwork in a resource pack that every phone downloads on joining; that is a separate piece of work.
+
+**Automatic machines.** `build_machine` builds a self-harvesting sugar cane or bamboo farm (an observer notices the plant is tall, a piston cuts it, water and hoppers carry the pieces to a chest) or an auto-smelter (chests and hoppers round a furnace), from parts the AI has gathered or bought. It lists exactly which parts are missing and where each comes from. The oriented parts are set by the script, because a simulated player cannot choose which way a piston faces. Its manual has a `redstone` page; redstone and quartz are always on sale.
+
+**"Two months later".** `server/verify-timeskip.mjs` builds, on a throwaway world, the built-out world the `timeskip` maintenance action makes: a castle (curtain wall, four roofed towers, gatehouse, keep with a great hall, chamber, library and roof, storehouse with six stocked chests, spawner hall, smithy with its own generator and an auto-smelter, garden), the Farm Fields laid out in crop bands with irrigation, a red barn, a windmill, a pasture with 24 named animals, a machine yard with a working sugar cane farm and bamboo farm, and every bridge widened to three and lit. It then walks the AI through all of it. Run it for real with `curl -X POST http://127.0.0.1:8765/local/rpc -d '{"method":"timeskip","args":{},"timeoutMs":290000}'` after backing the world up. Animals the game removes while nobody is near are brought back by a herd keeper when someone returns.
 
 **Never stuck, never idle.** Added after the AI finished all 30 missions and then spent a day dying and waiting for help:
 

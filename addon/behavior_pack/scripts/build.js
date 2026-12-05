@@ -12,7 +12,9 @@ import { getBotName } from "./bot.js";
 import { findPlace, PLACE_DEFS } from "./places.js";
 import { describe, giveSpawners, kindOfStack, registerSpawner, removeSpawner, sellLoot, SPAWNER_KINDS, spawnerAt, spawnerList, stackSpawner, takeLoot } from "./spawners.js";
 import { sellPrice } from "./market.js";
-import { approach, container, giveItem, listInventory } from "./bot.js";
+import { approach, container, countLabel, giveItem, listInventory, removeWhere } from "./bot.js";
+import { MACHINE_KINDS, machinePlan, PART_SOURCES, partsText, placeMachine } from "./machines.js";
+import { addNews } from "./bot.js";
 import { add, dist, fail, posStr, setProp, short, sleep, toPos, ActionError } from "./util.js";
 
 const BUDGET_TICKS = 4400; // stay well inside the backend's 5-minute wait for one action
@@ -60,6 +62,7 @@ async function placeCells(bot, item, cells, started, afterLayer) {
           if (!(e instanceof ActionError) || !bot.isValid || /Stopped by the player/.test(e.message)) throw e;
           error = e.message;
           later.push(cell);
+          await sleep(1); // a failed search for a way must not be followed by another in the same tick
         }
       }
       layer = later.filter(need);
@@ -73,7 +76,7 @@ async function placeCells(bot, item, cells, started, afterLayer) {
 // ---------- bridges ----------
 
 /** The cells of a flat path from one column to another: along the longer axis first, then the other. */
-function lineCells(from, to, y, width) {
+export function lineCells(from, to, y, width) {
   const cells = [];
   const xFirst = Math.abs(to.x - from.x) >= Math.abs(to.z - from.z);
   let x = from.x;
@@ -262,6 +265,7 @@ async function lightArea(bot, args) {
     } catch (e) {
       if (!(e instanceof ActionError) || !bot.isValid || /Stopped by the player/.test(e.message)) throw e;
       skipped++;
+      await sleep(1);
     }
   }
   if (placed === 0 && skipped === 0) return `Nothing to do: every grid spot within ${radius} blocks already has a torch nearby.`;
@@ -394,6 +398,45 @@ function auction(bot, args) {
   return r.text;
 }
 
+// ---------- automatic machines ----------
+
+/** Build a redstone farm or an auto-smelter from parts the AI carries. */
+async function buildMachine(bot, args) {
+  const kind = String(args.kind ?? "");
+  if (!MACHINE_KINDS.includes(kind)) fail(`build_machine needs a kind: ${MACHINE_KINDS.join(", ")}. read_manual redstone explains each.`);
+  const origin = toPos(args);
+  const plan = machinePlan(kind, origin, args.length);
+  const island = getIsland();
+  let name = String(args.name ?? "").replace(/[^A-Za-z0-9 _-]/g, "").trim().slice(0, 30);
+  if (!name) {
+    let i = 1;
+    while (island.machines?.[`${kind} ${i}`]) i++;
+    name = `${kind} ${i}`;
+  }
+  if (island.machines?.[name]) fail(`There is already a machine called "${name}". Choose another name.`);
+  // The site: solid ground under the whole footprint, nothing standing on it.
+  const { x0, x1, z0, z1, top } = plan.size;
+  for (let x = x0; x <= x1; x++) {
+    for (let z = z0; z <= z1; z++) {
+      if (!solidAt(bot, { x, y: origin.y, z })) fail(`The machine needs solid ground under all of it: ${posStr({ x, y: origin.y, z })} is not. It covers x ${x0}..${x1}, z ${z0}..${z1} on floor level y=${origin.y}. Lay a platform first (build_structure kind platform) or pick flat ground.`);
+      for (let y = origin.y + 1; y <= top; y++) if (solidAt(bot, { x, y, z })) fail(`The site is not clear: ${short(typeAt(bot, { x, y, z }))} at ${posStr({ x, y, z })} is in the way. The machine covers x ${x0}..${x1}, z ${z0}..${z1}, up to y=${top}.`);
+    }
+  }
+  // The parts: every one of them must be in the pockets.
+  const missing = Object.entries(plan.parts).filter(([item, n]) => countLabel(bot, item) < n).map(([item, n]) => `${item} (have ${countLabel(bot, item)} of ${n}; ${PART_SOURCES[item] ?? "see the manual"})`);
+  if (missing.length) fail(`This ${kind} needs: ${partsText(plan.parts)}.\nStill missing:\n- ${missing.join("\n- ")}`);
+  await walkTo(bot, (c) => c.x >= x0 - 2 && c.x <= x1 + 2 && c.z >= z0 - 2 && c.z <= z1 + 2 && !(c.x >= x0 && c.x <= x1 && c.z >= z0 && c.z <= z1) && Math.abs(c.y - origin.y - 1) <= 1, { x: x0, y: origin.y + 1, z: z0 }, `Cannot walk up to the site at ${posStr(origin)}.`);
+  for (const [item, n] of Object.entries(plan.parts)) removeWhere(bot, (id) => short(id) === item, n);
+  if (plan.parts.water_bucket) giveItem(bot, "bucket", plan.parts.water_bucket);
+  const placed = await placeMachine(bot.dimension, kind, plan, sleep);
+  if (placed.failed.length) addNews(`Some parts of the machine could not be set: ${placed.failed.slice(0, 3).join("; ")}`);
+  const fresh = getIsland();
+  fresh.machines = { ...(fresh.machines ?? {}), [name]: { kind, origin, length: plan.L, chest: plan.chest, chests: plan.chests, by: "bot" } };
+  setProp("skyai:island", fresh);
+  if (kind === "auto_smelter") return `"${name}" is built at ${posStr(origin)}. Put what is to be smelted in the top chest at ${posStr(plan.chests.input)}, fuel in the side chest at ${posStr(plan.chests.fuel)}, and take the results from the chest at ${posStr(plan.chests.output)} (put_in_chest and take_from_chest). It runs by itself.`;
+  return `"${name}" is built at ${posStr(origin)}: ${plan.L} plants, each with a piston to cut it and an observer to notice when it is tall. It needs nothing more from you. What it cuts floats to the chest at ${posStr(plan.chest)}: empty it with take_from_chest whenever you pass.`;
+}
+
 // ---------- spawners ----------
 
 /** Spawners in the inventory by kind: { skeleton: [{ slot, amount }] }. */
@@ -493,5 +536,5 @@ async function spawner(bot, args) {
 
 export const EXTRA_ACTIONS = {
   build_bridge: buildBridge, build_structure: buildStructure, light_area: lightArea, build_portal: buildPortal,
-  sleep_in_bed: sleepInBed, go_to: goTo, market, sell: sellAction, buy: buyAction, auction, spawner,
+  sleep_in_bed: sleepInBed, go_to: goTo, market, sell: sellAction, buy: buyAction, auction, spawner, build_machine: buildMachine,
 };

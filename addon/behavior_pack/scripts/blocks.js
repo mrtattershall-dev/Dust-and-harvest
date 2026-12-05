@@ -24,7 +24,7 @@ export function isPassableId(id) {
   if (PASSABLE.has(s)) return true;
   return (
     s.endsWith("_sapling") || s.endsWith("_sign") || s.endsWith("_button") || s.endsWith("_carpet") ||
-    s.endsWith("_pressure_plate") || s.endsWith("_tulip") || s.endsWith("_door") || s.endsWith("_fence_gate")
+    s.endsWith("_pressure_plate") || s.endsWith("_tulip") || s.endsWith("_door") || s === "cornflower" || s === "azure_bluet" || s === "oxeye_daisy" || s === "allium"
   );
 }
 
@@ -39,6 +39,8 @@ export function isStandableId(id) {
   const s = short(id);
   if (s === "air" || isLiquidId(id)) return false;
   if (s === "cactus" || s === "magma" || s === "campfire" || s === "sweet_berry_bush") return false;
+  // Too tall to step onto and nothing to stand on: a player walks round these.
+  if (s.endsWith("_fence") || s.endsWith("_wall") || s.endsWith("_fence_gate") || s === "iron_bars" || s.endsWith("glass_pane")) return false;
   if (s === "farmland" || s.endsWith("_slab") || s.endsWith("_stairs") || s === "chest" || s.endsWith("leaves")) return true;
   return !isPassableId(id);
 }

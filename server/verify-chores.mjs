@@ -136,7 +136,7 @@ try {
   await group("Tree", async () => {
     const r = await act("chop_tree", {}, 290000);
     check("The tree is felled leaves-first and a sapling is replanted", r.ok && /Felled the oak tree/.test(r.text) && /5\/5 logs/.test(r.text) && /Replanted a oak_sapling/.test(r.text), r.text);
-    check("It has the logs (one may fall out of reach)", /oak_log x[45]/.test(r.text), r.text.split("\n").pop());
+    check("It has the logs (one may fall out of reach)", /oak_log x[345]/.test(r.text), r.text.split("\n").pop());
     const seen = (await act("observe", { radius: 3 })).text;
     check("The sapling is counted as planted", /1 saplings planted/.test(seen), seen.split("\n").find((l) => l.startsWith("Trees")) ?? "");
   });

@@ -77,6 +77,13 @@ for (const [material, ingredient] of [["leather", "leather"], ["iron", "iron_ing
   R[`${material}_boots`] = { out: 1, in: { [ingredient]: 4 }, table: true };
 }
 Object.assign(R, {
+  piston: { out: 1, in: { "#planks": 3, "#stone": 4, iron_ingot: 1, redstone: 1 }, table: true },
+  observer: { out: 1, in: { "#stone": 6, redstone: 2, quartz: 1 }, table: true },
+  redstone_torch: { out: 1, in: { redstone: 1, stick: 1 } },
+  repeater: { out: 1, in: { stone: 3, redstone_torch: 2, redstone: 1 }, table: true },
+  dispenser: { out: 1, in: { "#stone": 7, bow: 1, redstone: 1 }, table: true },
+  lever: { out: 1, in: { "#stone": 1, stick: 1 } },
+  redstone_block: { out: 1, in: { redstone: 9 }, table: true },
   shield: { out: 1, in: { "#planks": 6, iron_ingot: 1 }, table: true },
   stone_brick_slab: { out: 6, in: { stone_bricks: 3 }, table: true },
   stone_brick_stairs: { out: 4, in: { stone_bricks: 6 }, table: true },

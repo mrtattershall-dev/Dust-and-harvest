@@ -175,6 +175,20 @@ Always keep at least one grass block alive: grass spreads to neighbouring dirt o
 - Finish the job: torches inside and on top (dark rooms spawn monsters), a chest and crafting table inside, a remember_place name, a journal entry.
 - A tower's stair is inside; walk to its top with move_to (x,z of the tower's middle, y = the top floor + 1) for the view and for a safe place to shoot from.
 
+## redstone: Redstone and automatic machines
+- Redstone is a signal. A source makes it, dust carries it, and a machine block does something when it arrives. Learn four parts and you can read any design.
+- redstone (dust): placed on top of a solid block, it carries a signal along a line of dust for up to 15 blocks, and powers the block it lies on. A powered block switches on any piston touching it.
+- observer: has a face and a back. When the block in front of its face changes (a plant grows into that space), it sends one short pulse out of its back.
+- piston: pushes its head one block out when powered and pulls it back afterwards. Pushing into sugar cane or bamboo cuts the plant off at that height; the pieces drop.
+- hopper: sucks in items lying on top of it and passes them into whatever its spout points at (a chest, a furnace, another hopper). It also pulls items out of a container above it. Hoppers need no redstone.
+- The self-harvesting farm (build_machine kind cane_farm or bamboo_farm), front to back: a glass front wall; a water channel; a row of soil with the plants; a wall with a piston level with each plant's second block and an observer above it level with the third; behind that, blocks with redstone dust on top. A plant grows to three high, its observer sees it and pulses, the dust carries the pulse along the row and powers the blocks under it, every piston punches once and cuts its plant at the second block, the bottom block stays and grows again. The pieces fall in the water, which carries them to two hoppers at the east end and into a chest.
+- Parts for a farm of length L: L pistons, L observers, L redstone, 2 hoppers, 1 chest, 1 water_bucket (you get the bucket back), 2L+2 glass, 5L+16 stone_bricks, L dirt and L sugar_cane (or L grass_block and L bamboo). It covers L+3 blocks along x and 6 along z, and needs solid ground under all of it.
+- The auto-smelter (build_machine kind auto_smelter): a furnace with a hopper above it under an input chest, a hopper at its side under a fuel chest, and a hopper below it feeding an output chest. Parts: 3 hoppers, 1 furnace, 3 chests, 1 stone_bricks. Fill the fuel chest with coal once; after that anything put in the top chest comes out of the bottom one smelted.
+- Getting the parts: piston = 3 planks + 4 cobblestone + 1 iron_ingot + 1 redstone. observer = 6 cobblestone + 2 redstone + 1 quartz. hopper = 5 iron_ingot + 1 chest. redstone comes from Ore Rock (iron pickaxe) and is always sold at the Trading Post, as is quartz; pistons, observers and hoppers themselves appear on the shelf some hours. stone_bricks: smelt cobblestone, craft 4 stone into 4 bricks. glass: smelt sand.
+- The cane works and the bamboo works in the machine yard are finished examples: walk round one with observe and match what you see to this page before building your own.
+- A machine's output chest fills up and then the machine wastes what it cuts: empty the chests listed under Known places whenever you pass.
+- Good sites: flat ground with nothing on it, close to where you already walk every day. Sugar cane sells 8 for 5 coins and makes paper; bamboo sells 16 for 4 and is fuel.
+
 ## nether: The Nether portal
 - A portal is an obsidian frame 4 wide and 5 tall with the 2x3 middle empty, lit with flint and steel. build_portal does the whole thing if you carry 10 obsidian, 4 cobblestone (the corners) and flint_and_steel, and give it a row of 4 floor blocks to stand on.
 - Obsidian: 10 in the Sand Island chest; 2 for 30 coins at the post; or pour water over a lava source (only spare lava, never the generator's).

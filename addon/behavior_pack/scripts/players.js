@@ -9,7 +9,7 @@ import { atMarket, auctionBuy, auctionList, auctionText, buy, buyList, categorie
 import { evaluateMissions, missionsText, noteReached } from "./missions.js";
 import { PLACE_DEFS, placeAt, regrowOre } from "./places.js";
 import { seasonText } from "./seasons.js";
-import { getProp, short } from "./util.js";
+import { getProp, setProp, short } from "./util.js";
 
 const COMMANDS = ["menu", "missions", "coins", "market", "prices", "shop", "places", "buy", "sell", "ah", "season"];
 
@@ -239,6 +239,44 @@ export function startPlayers() {
       // keep going
     }
   }, 200);
+
+  // The herd keeper. The game quietly removes animals that were not born in the world once nobody is
+  // near them, so whenever a player (or the AI) comes near the pasture, every named animal that is
+  // missing is brought back to its pen. One that was actually killed stays dead.
+  system.runInterval(() => {
+    try {
+      const island = getProp("skyai:island", undefined);
+      const pasture = island?.estate?.pasture;
+      if (!pasture?.herd?.length) return;
+      const players = world.getAllPlayers();
+      const near = players.find((p) => Math.abs(p.location.x - pasture.at.x) <= 44 && Math.abs(p.location.z - pasture.at.z - 8) <= 44);
+      if (!near) return;
+      const present = new Set();
+      for (const e of near.dimension.getEntities({ location: { x: pasture.at.x, y: pasture.at.y, z: pasture.at.z + 8 }, maxDistance: 34 })) if (e.nameTag) present.add(`${short(e.typeId)}|${e.nameTag}`);
+      for (const animal of pasture.herd) {
+        if (present.has(`${animal.kind}|${animal.name}`)) continue;
+        const entity = near.dimension.spawnEntity("minecraft:" + animal.kind, animal.at);
+        entity.nameTag = animal.name;
+      }
+    } catch {
+      // try again next time
+    }
+  }, 100);
+  world.afterEvents.entityDie.subscribe((event) => {
+    try {
+      const dead = event.deadEntity;
+      if (!dead.nameTag) return;
+      const island = getProp("skyai:island", undefined);
+      const herd = island?.estate?.pasture?.herd;
+      const index = herd?.findIndex((a) => a.name === dead.nameTag && a.kind === short(dead.typeId)) ?? -1;
+      if (index < 0) return;
+      herd.splice(index, 1);
+      setProp("skyai:island", island);
+      world.sendMessage(`§7${dead.nameTag} the ${short(dead.typeId)} has died.`);
+    } catch {
+      // not recorded
+    }
+  });
 
   // Ore Rock grows back a little every five minutes.
   system.runInterval(() => {

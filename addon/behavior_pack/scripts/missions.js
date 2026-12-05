@@ -68,6 +68,15 @@ const MISSIONS = [
   { id: "contracts10", title: "Reliable", how: "Complete 10 daily contracts.", coins: 150, check: (c) => n(c.stat("contracts"), 10) },
   { id: "contracts40", title: "Pillar of the market", how: "Complete 40 daily contracts.", coins: 500, check: (c) => n(c.stat("contracts"), 40) },
   { id: "rich5k", title: "Fortune", how: "Earn 5000 coins in total.", coins: 300, check: (c) => n(c.earned, 5000) },
+  { id: "engineer", title: "Engineer", how: "Build an automatic machine yourself with build_machine (a sugar cane or bamboo farm, or an auto-smelter). read_manual redstone first.", coins: 300, bot: true, check: (c) => n(c.machinesBuilt, 1) },
+  { id: "automation", title: "Automation", how: "Build 3 automatic machines yourself.", coins: 800, bot: true, check: (c) => n(c.machinesBuilt, 3) },
+  // For a player who already has a castle.
+  { id: "legend_coins", title: "Dynasty", how: "Earn 100000 coins in total.", coins: 2500, anytime: true, check: (c) => n(c.earned, 100000) },
+  { id: "legend_kills", title: "Warden of the sky", how: "Kill 1000 monsters.", coins: 1500, check: (c) => n(c.stat("kills"), 1000) },
+  { id: "legend_spawners", title: "Industrial age", how: "Own 60 placed spawners (stacked counts).", coins: 2000, check: (c) => n(c.spawners, 60) },
+  { id: "legend_harvest", title: "Breadbasket", how: "Harvest 10000 ripe crops.", coins: 1500, bot: true, anytime: true, check: (c) => n(c.stat("harvested"), 10000) },
+  { id: "legend_builder", title: "Architect", how: "Place 30000 blocks with build_structure and build_bridge: a village outside the gate, a second ring of walls, whatever you want to exist.", coins: 2000, bot: true, anytime: true, check: (c) => n(c.stat("placed"), 30000) },
+  { id: "legend_contracts", title: "Institution", how: "Complete 300 daily contracts.", coins: 1500, anytime: true, check: (c) => n(c.stat("contracts"), 300) },
   { id: "rich20k", title: "Empire", how: "Earn 20000 coins in total (sell spawner loot, cobblestone, crops, whatever is in demand).", coins: 1000, anytime: true, check: (c) => n(c.earned, 20000) },
 ];
 
@@ -166,6 +175,9 @@ export function progressScore(key) {
   return score + a.reached.length * 20;
 }
 
+/** Every mission that is not one of the open-ended ones: what a long-established player has behind them. */
+export const ESTABLISHED = () => MISSIONS.filter((m) => !/^legend_|^engineer$|^automation$/.test(m.id)).map((m) => m.id);
+
 function containerCount(container, predicate) {
   let total = 0;
   if (!container) return 0;
@@ -210,6 +222,7 @@ function context(player, key, isBot, extra) {
     earned: a.earned,
     spawners: spawnersOwned(key),
     golems: spawnersOwned(key, "iron_golem"),
+    machinesBuilt: Object.values(isl?.machines ?? {}).filter((m) => m.by === "bot").length,
     farmOnFields: Boolean(isl?.farm?.water && isl?.places?.fields && Math.abs(isl.farm.water.x - isl.places.fields.x) <= 10 && Math.abs(isl.farm.water.z - isl.places.fields.z) <= 10),
     worn,
     ironWorn,

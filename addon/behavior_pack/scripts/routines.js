@@ -6,19 +6,34 @@ import {
   typeAt, useItemOn,
 } from "./actions.js";
 import { isLiquidId, isSource, isWaterId } from "./blocks.js";
+import { system } from "@minecraft/server";
 import { bump } from "./ledger.js";
-import { approach, botCell, container, countItem, countLabel, countWhere, diffText, getIsland, inventoryTotals, listInventory, slotOfLabel } from "./bot.js";
+import { approach, botCell, container, countItem, countLabel, countWhere, diffText, getIsland, inventoryTotals, listInventory, slotOfLabel, walkTo } from "./bot.js";
 import { CROPS, cropByBlock, MIX_POOLS, MIXES_PER_ROUND, plantable, plantingOrder, rating, SEASON_NAMES, title } from "./farmconfig.js";
 import { isWildGrass, mixName, plantMix, registerCrop, seasonNow, seasonText } from "./seasons.js";
 import { add, dist, fail, posStr, setProp, short, sleep, toPos, ActionError } from "./util.js";
 
 /** Run one step of a routine; a step that cannot be done is counted, not fatal. */
-async function attempt(bot, fn) {
+let unreachable = 0; // failed searches for a way in a row
+
+async function attempt(bot, fn, tolerant = false) {
   try {
     await fn();
+    unreachable = 0;
     return true;
   } catch (e) {
     if (!(e instanceof ActionError) || !bot.isValid || /Stopped by the player/.test(e.message)) throw e;
+    // A failed search for a way is the most expensive thing there is: never run them back to back in one
+    // game tick (the game stops scripts that hog it), and stop altogether when nothing can be reached.
+    await sleep(1);
+    if (!tolerant && /no walkable path|Cannot get within reach|no walkable way/i.test(e.message)) {
+      if (++unreachable >= 5) {
+        unreachable = 0;
+        fail(`Stopped: five targets in a row could not be reached from where you are (last: ${e.message}) Walk to the place first (go_to or move_to), then call this again.`);
+      }
+    } else {
+      unreachable = 0;
+    }
     return false;
   }
 }
@@ -63,8 +78,16 @@ function chestCount(bot, name) {
 async function tendFarm(bot, args) {
   const centre = farmCentre(bot);
   const radius = Math.max(3, Math.min(10, Number(args.radius) || 6));
+  unreachable = 0;
+  // Be at the farm before working it.
+  if (dist(botCell(bot), centre) > radius + 8) {
+    await walkTo(bot, (c) => Math.abs(c.x - centre.x) <= radius && Math.abs(c.z - centre.z) <= radius && Math.abs(c.y - centre.y - 1) <= 2, add(centre, 0, 1, 0), `The farm is around ${posStr(centre)} and there is no walkable way to it from here. Get there first (go_to fields if it is on the Farm Fields).`);
+  }
   const season = seasonNow().name;
   const before = inventoryTotals(bot);
+  // A big field is more than one call's work: stop after about three minutes and say so.
+  const started = system.currentTick;
+  const outOfTime = () => system.currentTick - started > 3400;
   const ripe = [];
   const fruit = [];
   const cane = [];
@@ -97,6 +120,7 @@ async function tendFarm(bot, args) {
   let harvested = 0;
   let replanted = 0;
   for (const p of nearestFirst(bot, ripe)) {
+    if (outOfTime()) break;
     if (!(await attempt(bot, () => mineOne(bot, p, true)))) continue;
     harvested++;
     bump("#bot", "harvested");
@@ -105,14 +129,17 @@ async function tendFarm(bot, args) {
     if (countItem(bot, seed) > 0 && (await attempt(bot, () => placeOne(bot, seed, p, false)))) replanted++;
   }
   let picked = 0;
-  for (const p of nearestFirst(bot, [...fruit, ...cane])) if (await attempt(bot, () => mineOne(bot, p, true))) picked++;
+  for (const p of nearestFirst(bot, [...fruit, ...cane])) {
+    if (outOfTime()) break;
+    if (await attempt(bot, () => mineOne(bot, p, true))) picked++;
+  }
 
   // Sow: crops that suit the season, best first, never dipping into the reserve of an established crop.
   nearestFirst(bot, empty);
   const sown = {};
   for (const { crop, seed } of plantingOrder(season)) {
     let allowed = Math.min(countItem(bot, seed), plantable(countItem(bot, seed) + chestCount(bot, seed), standing[crop] ?? 0));
-    while (allowed > 0 && empty.length > 0) {
+    while (allowed > 0 && empty.length > 0 && !outOfTime()) {
       const p = empty.shift();
       if (await attempt(bot, () => placeOne(bot, seed, p, false))) {
         sown[crop] = (sown[crop] ?? 0) + 1;
@@ -163,6 +190,7 @@ async function tendFarm(bot, args) {
   if (heldBack.length) notes.push(`kept out of the ground because they do not suit ${title(season)}: ${heldBack.join(", ")} (store them for their season)`);
   if (mixesLeft.length) notes.push(`seed mixes still carried: ${mixesLeft.join(", ")} (bank them)`);
   if (empty.length > 0) notes.push(`${empty.length} farmland blocks still empty`);
+  if (outOfTime()) notes.push(`this was one call's worth: ${Math.max(0, ripe.length - harvested)} ripe crops are still standing, call farm tend again`);
   const tail = `${stages}${notes.length ? "; " + notes.join("; ") : ""}. ${seasonText()}`;
   if (harvested + picked + boosted + sprouted.length === 0 && !sownText) {
     return `Nothing to do on the farm around ${posStr(centre)}: ${tail}${ripe.length + growing.length + empty.length === 0 ? " There is no farm here yet: use farm with action make." : ""}`;
@@ -225,6 +253,7 @@ async function makeFarm(bot, args) {
 
 /** Grow wild grass with bone meal on a grass block, break it all, and keep what the season gives. */
 async function forage(bot, args) {
+  unreachable = 0;
   const spend = Math.max(1, Math.min(8, Number(args.count) || 2));
   if (countItem(bot, "bone_meal") < 1) fail("Foraging needs bone_meal: 1 bone crafts into 3 (bones come from skeletons and from a skeleton spawner), or 8 for 8 coins at the Trading Post.");
   const here = botCell(bot);
@@ -278,6 +307,7 @@ const isLeaf = (s) => s.endsWith("leaves");
 
 /** Fell one tree the safe way: leaves first (saplings), then the trunk, then replant. */
 async function chopTree(bot, args) {
+  unreachable = 0;
   const here = botCell(bot);
   const range = 16;
   let base;
@@ -311,7 +341,8 @@ async function chopTree(bot, args) {
   let leavesDone = 0;
   let leavesSkipped = 0;
   for (const p of leaves.slice(0, 70)) {
-    if (await attempt(bot, () => mineOne(bot, p, true))) leavesDone++;
+    // Leaves out over the void are often out of reach; that is expected and no reason to stop.
+    if (await attempt(bot, () => mineOne(bot, p, true), true)) leavesDone++;
     else leavesSkipped++;
   }
   // Never take the trunk without a sapling to put back.

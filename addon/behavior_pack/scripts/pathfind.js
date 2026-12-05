@@ -51,18 +51,56 @@ export function worldView(dimension) {
  * Returns an array of cells (excluding start), [] if already at a goal, or
  * undefined if no path exists.
  */
-export function findPath(dimension, start, isGoal, heuristic, maxNodes = 6000) {
+/** A small binary heap ordered by f, so the cheapest open cell is found without scanning them all. */
+function makeHeap() {
+  const items = [];
+  return {
+    get length() {
+      return items.length;
+    },
+    push(node) {
+      items.push(node);
+      let i = items.length - 1;
+      while (i > 0) {
+        const parent = (i - 1) >> 1;
+        if (items[parent].f <= items[i].f) break;
+        [items[parent], items[i]] = [items[i], items[parent]];
+        i = parent;
+      }
+    },
+    pop() {
+      const top = items[0];
+      const last = items.pop();
+      if (items.length > 0) {
+        items[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1;
+          const r = l + 1;
+          let m = i;
+          if (l < items.length && items[l].f < items[m].f) m = l;
+          if (r < items.length && items[r].f < items[m].f) m = r;
+          if (m === i) break;
+          [items[m], items[i]] = [items[i], items[m]];
+          i = m;
+        }
+      }
+      return top;
+    },
+  };
+}
+
+export function findPath(dimension, start, isGoal, heuristic, maxNodes = 5000) {
   const view = worldView(dimension);
   if (isGoal(start)) return [];
-  const open = [{ pos: start, g: 0, f: heuristic(start) }];
+  const open = makeHeap();
+  open.push({ pos: start, g: 0, f: heuristic(start) });
   const cameFrom = new Map();
   const best = new Map([[posKey(start), 0]]);
   let expanded = 0;
 
   while (open.length > 0 && expanded < maxNodes) {
-    let bi = 0;
-    for (let i = 1; i < open.length; i++) if (open[i].f < open[bi].f) bi = i;
-    const current = open.splice(bi, 1)[0];
+    const current = open.pop();
     const ck = posKey(current.pos);
     if (current.g > (best.get(ck) ?? Infinity)) continue;
     expanded++;

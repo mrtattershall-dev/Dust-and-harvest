@@ -205,6 +205,11 @@ export const TOOLS = [
     }),
   },
   {
+    name: "build_machine",
+    description: "Routine: build an automatic machine from parts you carry. kind 'cane_farm' or 'bamboo_farm': a row of plants (length 2-7), each with an observer that notices when it is tall and a piston that cuts it, a water channel and hoppers that carry the pieces to a chest; it harvests itself for ever. kind 'auto_smelter': chests and hoppers around a furnace, so what you put in the top chest comes out smelted in the bottom one. x,y,z = the corner with the LOWEST x and z, y = the ground level (the blocks you walk on); it needs solid ground under all of it and empty space above. If parts are missing it lists exactly which, and where each comes from. read_manual redstone explains how they work.",
+    parameters: obj({ kind: { type: "string", enum: ["cane_farm", "bamboo_farm", "auto_smelter"] }, name: { type: "string" }, ...xyz, length: { type: "integer", description: "Plants in a farm, 2-7 (default 6)" } }, ["kind", "x", "y", "z"]),
+  },
+  {
     name: "light_area",
     description: "Routine: place torches from your inventory on a grid over the ground around you, skipping spots that are already lit. Lit ground spawns no monsters. radius 3-16, default 8.",
     parameters: obj({ radius: { type: "integer" } }),

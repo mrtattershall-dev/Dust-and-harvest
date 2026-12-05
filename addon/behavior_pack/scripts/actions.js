@@ -16,6 +16,7 @@ import { describePlayer } from "./watch.js";
 import { EXTRA_ACTIONS } from "./build.js";
 import { coverGenerator, generatorLeaks, refillHome, repairGenerator } from "./island.js";
 import { ROUTINE_ACTIONS } from "./routines.js";
+import { spawnHerd, timeskip } from "./timeskip.js";
 import { bump, coins, saveLedger } from "./ledger.js";
 import { contractsText, evaluateMissions, missionsText, noteReached, progressScore } from "./missions.js";
 import { marketNews, sellPrice, takeMail } from "./market.js";
@@ -228,6 +229,7 @@ function landmarksText() {
   }
   if (island.shelter) parts.push(`shelter ${posStr(island.shelter.inside)}`);
   for (const [name, b] of Object.entries(island.builds ?? {})) parts.push(`${name} (${b.kind}${b.done ? "" : ", unfinished"}) corner ${posStr(b.origin)}`);
+  for (const [name, m] of Object.entries(island.machines ?? {})) parts.push(`${name} (${m.kind}) ${m.chest ? `output chest ${posStr(m.chest)}` : `in ${posStr(m.chests.input)}, fuel ${posStr(m.chests.fuel)}, out ${posStr(m.chests.output)}`}`);
   if (island.portal) parts.push(`Nether portal ${posStr(island.portal.origin)}${island.portal.lit ? "" : " (not lit)"}`);
   for (const [name, p] of Object.entries(island.marks ?? {})) parts.push(`${name} ${posStr(p)}`);
   return `Known places: ${parts.join("; ")}.`;
@@ -272,6 +274,7 @@ function observe(bot, args) {
   for (const [name, list] of byType) lines.push(`  ${name} [${list.length}]: ${compressPositions(list)}`);
 
   const entities = [];
+  const dropped = [];
   try {
     for (const e of bot.dimension.getEntities({ location: bot.location, maxDistance: 24 })) {
       if (isBot(e)) continue;
@@ -279,18 +282,20 @@ function observe(bot, args) {
       const where = `(${Math.floor(l.x)},${Math.floor(l.y)},${Math.floor(l.z)})`;
       if (e.typeId === "minecraft:item") {
         const stack = e.getComponent("minecraft:item")?.itemStack;
-        entities.push(`dropped item ${stack ? short(stack.typeId) + " x" + stack.amount : "?"} at ${where}`);
+        dropped.push(`dropped item ${stack ? short(stack.typeId) + " x" + stack.amount : "?"} at ${where}`);
       } else if (e.typeId === "minecraft:player") {
         const about = describePlayer(/** @type {any} */ (e));
         entities.push(`player ${/** @type {any} */ (e).name ?? "?"} at ${where}${about ? ` (${about})` : ""}`);
       } else {
-        entities.push(`${short(e.typeId)} id=${e.id} at ${where}`);
+        entities.push(`${short(e.typeId)}${e.nameTag ? ` "${e.nameTag}"` : ""} id=${e.id} at ${where}`);
       }
     }
   } catch {
     // ignore
   }
-  lines.push(entities.length ? `Entities: ${entities.slice(0, 20).join("; ")}` : "Entities: none nearby.");
+  // Players and creatures first; dropped items only fill what room is left.
+  const shown = [...entities.slice(0, 24), ...dropped.slice(0, Math.max(4, 24 - entities.length))];
+  lines.push(shown.length ? `Entities: ${shown.join("; ")}${dropped.length > 4 && entities.length + dropped.length > shown.length ? `; and ${entities.length + dropped.length - shown.length} more` : ""}` : "Entities: none nearby.");
   return lines.join("\n");
 }
 
@@ -1558,6 +1563,76 @@ async function repairHome(bot, args) {
   return `Generator: ${fixed} blocks put right. Home ground: ${ground} blocks restored. Leaking now: ${generatorLeaks(bot.dimension, island.generator)}.`;
 }
 
+/**
+ * Maintenance only: build the world out as if two months had passed (see timeskip.js),
+ * move what was in the old main chest into the new one, and move the AI's player in.
+ */
+async function timeskipAction(bot, args) {
+  const before = getIsland();
+  const oldChest = before?.chest;
+  const result = await timeskip(getBotName(), typeof args.only === "string" ? args.only : undefined);
+  const moved = [];
+  if (!args.only) {
+    const island = getIsland();
+    try {
+      const from = oldChest ? bot.dimension.getBlock(oldChest)?.getComponent("minecraft:inventory")?.container : undefined;
+      const targets = [island.chest, ...(island.estate?.storehouse?.chests ?? [])].map((p) => bot.dimension.getBlock(p)?.getComponent("minecraft:inventory")?.container).filter(Boolean);
+      for (let i = 0; from && i < from.size; i++) {
+        let item = from.getItem(i);
+        if (!item) continue;
+        for (const to of targets) {
+          item = to.addItem(item);
+          if (!item) break;
+        }
+        from.setItem(i, item);
+        moved.push(1);
+      }
+    } catch {
+      // the old chest stays as it is
+    }
+    // Bring the animals in with the AI's player standing in the pasture, so the place is loaded and stays so.
+    let herd = 0;
+    try {
+      const p = island.estate?.pasture?.at;
+      if (p) {
+        bot.teleport({ x: p.x + 0.5, y: p.y, z: p.z + 0.5 });
+        await sleep(60);
+        herd = spawnHerd(bot.dimension, island.estate);
+        await sleep(40);
+      }
+    } catch {
+      // no animals this time
+    }
+    result.herd = herd;
+    const s = island.spawn;
+    try {
+      bot.setSpawnPoint({ dimension: bot.dimension, x: s.x, y: s.y, z: s.z });
+      bot.dimension.runCommand(`setworldspawn ${s.x} ${s.y} ${s.z}`);
+      bot.teleport({ x: s.x + 0.5, y: s.y, z: s.z + 0.5 });
+    } catch {
+      // it will walk
+    }
+  }
+  return JSON.stringify({ ...result, movedStacks: moved.length });
+}
+
+/** Maintenance only: put items straight into the AI's pockets (the server owner handing it something). */
+function giveAction(bot, args) {
+  const item = short(String(args.item ?? ""));
+  const n = Math.max(1, Math.min(640, Number(args.count) || 1));
+  giveItem(bot, item, n);
+  return `Given ${item} x${n}.`;
+}
+
+/** Maintenance only: bring the herd into the pasture pens (again), and say what creatures are near. */
+function herdAction(bot, args) {
+  const errors = [];
+  const count = args.count === true ? 0 : spawnHerd(bot.dimension, getIsland()?.estate, errors);
+  const near = {};
+  for (const e of bot.dimension.getEntities({ location: bot.location, maxDistance: 40 })) near[short(e.typeId)] = (near[short(e.typeId)] ?? 0) + 1;
+  return JSON.stringify({ spawned: count, errors, near });
+}
+
 /** Maintenance only (not offered to the AI): every non-air block in a box, as compressed runs. */
 function scan(bot, args) {
   const a = toPos(args.from);
@@ -1586,7 +1661,7 @@ const ACTIONS = {
   observe, move_to: moveTo, come_to_player: comeToPlayer, mine_block: mine, place_block: place, look_in_chest: lookInChest,
   take_from_chest: takeFromChest, put_in_chest: putInChest, craft, harvest_generator: harvestGenerator, wait, say,
   remember_place: rememberPlace, give_to_player: giveToPlayer, emergency_sapling: emergencySapling,
-  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack, missions, scan, repair_home: repairHome,
+  build_shelter: buildShelter, take_shelter: takeShelter, leave_shelter: leaveShelter, wait_for_day: waitForDay, use_item_on: useItemOn, fill_bucket: fillBucket, eat, smelt, attack, missions, scan, repair_home: repairHome, timeskip: timeskipAction, herd: herdAction, give: giveAction,
 };
 
 /** A short machine-readable class for a failure, so the same wall is recognised the second time. */
@@ -1619,7 +1694,7 @@ function changeLine(before, bot) {
 const READ_ONLY_ACTIONS = new Set(["missions", "market", "scan", "look_in_chest", "wait", "wait_for_day"]);
 
 // Actions that must not be delayed or padded by the reflexes.
-const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner", "bank", "scan", "repair_home"]);
+const NO_REFLEX = new Set(["observe", "say", "eat", "attack", "take_shelter", "missions", "market", "auction", "spawner", "bank", "scan", "repair_home", "timeskip", "herd", "give"]);
 
 /**
  * Run one action. Always resolves to { ok, text } or, for risky actions,
