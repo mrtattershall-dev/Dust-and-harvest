@@ -418,7 +418,7 @@ export class Agent {
     }
     const system = systemPrompt({ botName: this.config.get("botName"), solo: Boolean(this.config.get("solo")) });
     const observation = (await this.link.rpc("observe", {}, 20000)).text;
-    let input = { text: taskMessage({ instruction: task.instruction, sender: task.sender, notes: this.memory.notes, recent: this.memory.recent, lessons: lessonLines(this.memory.lessons, { withoutAvoid: Boolean(task.stalled) }), failures: this.memory.failures, projects: this.memory.projects, self: this.memory.self, journal: this.journal.latest(8), observation }) };
+    let input = { text: taskMessage({ instruction: task.instruction, sender: task.sender, notes: this.memory.notes, recent: this.memory.recent, lessons: lessonLines(this.memory.lessons, { withoutAvoid: Boolean(task.stalled) }), failures: this.memory.failures, projects: this.memory.projects, self: this.memory.self, journal: this.journal.latest(8), home: this.memory.home, observation }) };
     const maxSteps = Math.max(3, this.config.get("maxStepsPerTask"));
 
     for (let step = 1; step <= maxSteps; step++) {
@@ -646,7 +646,8 @@ const REPEATABLE = new Set(["observe", "attack", "wait", "wait_for_day", "sleep_
 const READ_ONLY = new Set(["observe", "look_in_chest", "wait", "wait_for_day", "move_to", "come_to_player", "go_to", "missions", "market", "auction"]);
 
 
-const emptyMemory = () => ({ notes: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {}, gains: [] });
+// `home` is written by the server owner (a settled description of where the AI lives); the AI's own tools do not change it.
+const emptyMemory = () => ({ notes: "", home: "", recent: [], lessons: [], failures: [], projects: [], self: [], players: {}, gains: [] });
 
 /** "3 days ago" from an ISO time. */
 function ago(iso) {

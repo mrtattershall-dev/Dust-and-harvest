@@ -37,7 +37,7 @@ export function normaliseLessons(list) {
   for (const entry of Array.isArray(list) ? list : []) {
     const text = clean(typeof entry === "string" ? entry : entry?.text);
     if (!text) continue;
-    out.push({ id: Number(entry?.id) || id, text, kind: kindOf(text), votes: Number(entry?.votes) || 1, at: Number(entry?.at) || Date.now() });
+    out.push({ id: Number(entry?.id) || id, text, kind: kindOf(text), votes: Math.min(Number(entry?.votes) || 1, 9), at: Number(entry?.at) || Date.now(), ...(entry?.voted ? { voted: Number(entry.voted) } : {}) });
     id = Math.max(id, out[out.length - 1].id) + 1;
   }
   return out;
@@ -79,11 +79,16 @@ export function replaceLesson(list, id, raw) {
   return { ok: true, text: `Lesson #${lesson.id} replaced.` };
 }
 
-export function upvoteLesson(list, id) {
+const VOTE_HOURS = 12;
+
+export function upvoteLesson(list, id, now = Date.now()) {
   const lesson = find(list, id);
   if (!lesson) return { ok: false, text: `There is no lesson ${id}.` };
+  // A vote means "this proved right again", not "I still agree": one per lesson per half day.
+  if (lesson.voted && now - lesson.voted < VOTE_HOURS * 3600000) return { ok: false, text: `Lesson #${lesson.id} was already upvoted in the last ${VOTE_HOURS} hours (${lesson.votes} votes). A vote is for when it proves right again in a new situation, not every session.` };
   lesson.votes += 1;
-  lesson.at = Date.now();
+  lesson.voted = now;
+  lesson.at = now;
   return { ok: true, text: `Lesson #${lesson.id} now has ${lesson.votes} votes.` };
 }
 

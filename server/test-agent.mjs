@@ -36,6 +36,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check("A lesson that only says what to avoid is saved but marked to expire", r.ok && list[3].kind === "avoid" && /expires/.test(r.text), r.text);
   r = upvoteLesson(list, "#3");
   check("Upvoting counts", r.ok && list[2].votes === 2, r.text);
+  r = upvoteLesson(list, 3);
+  check("A second upvote the same day is refused", !r.ok && list[2].votes === 2 && /already upvoted/.test(r.text), r.text);
   r = replaceLesson(list, 4, "Skeletons out-range a sword: fight them with a bow, a shield and iron armor, or from a doorway.");
   check("Replacing turns a fear into advice", r.ok && list[3].kind === "how", r.text);
   const twoDays = Date.now() + 48 * 3600000;

@@ -167,8 +167,9 @@ Rules for playing on your own:
 - Finish with one short sentence about what changed. The human may not be watching closely.`;
 }
 
-export function taskMessage({ instruction, sender, notes, recent, lessons = [], failures = [], projects = [], self = [], journal = [], observation }) {
+export function taskMessage({ instruction, sender, notes, recent, lessons = [], failures = [], projects = [], self = [], journal = [], home = "", observation }) {
   const parts = [`Today is ${new Date().toLocaleDateString("en-CA")}.`];
+  if (home) parts.push(`Where you live (settled facts about your home; your notes below are for what changes):\n${home}`);
   if (self.length) parts.push("About you (your character so far):\n" + self.map((f) => `- ${f}`).join("\n"));
   if (projects.length) {
     parts.push(
