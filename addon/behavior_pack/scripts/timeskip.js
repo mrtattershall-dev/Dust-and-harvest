@@ -460,7 +460,7 @@ async function roads(b, o, island, summary) {
   const Y = o.y;
   keepClear = [island.generator, island.oldGenerator].filter(Boolean).flatMap((g) => [g.water, g.hole, g.cobble, g.lava, g.stand].filter(Boolean));
   // From the Trading Post to the castle gate.
-  for (let x = o.x + 6; x <= o.x + C.x0 - 3; x++) for (const z of GATE_Z) deck(b, x, Y, o.z + z, z === GATE_Z[1] && x % 6 === 0);
+  for (let x = o.x + 6; x <= o.x + C.x0 - 2; x++) for (const z of GATE_Z) deck(b, x, Y, o.z + z, z === GATE_Z[1] && x % 6 === 0); // right up to the castle's rock, no gap
   // From the postern down to the old home's east bridge.
   for (let z = o.z + C.z1 + 1; z <= o.z + 2; z++) for (const x of [o.x + 38, o.x + 39]) deck(b, x, Y, z, false);
   // From the old home to that road, if nothing joins them yet.
